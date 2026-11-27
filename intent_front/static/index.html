@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>意图协作工作台</title><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>
+<body><button type="button" id="config-button">配置</button><small id="active-config"></small>
+<main class="featureslot-intent-front"></main><output id="notice" aria-live="polite"></output>
+<dialog id="login"><form id="login-form"><label>访问令牌<input id="token" type="password" required></label><button>进入工作台</button></form></dialog>
+<dialog id="settings"><header><h2>工作台配置</h2><button type="button" id="close-settings">关闭</button></header>
+<form id="settings-form"><fieldset><legend>前端意图模型</legend>
+<label>Provider<select name="llm_provider"><option>openai_compat</option><option>twin_vault</option><option>demo</option></select></label>
+<label data-providers="openai_compat">Base URL<input name="llm_base_url"></label>
+<label data-providers="openai_compat">API Key<input name="llm_api_key" type="password" autocomplete="off"></label>
+<label data-providers="openai_compat twin_vault">Model<input name="llm_model"></label>
+<label>超时（秒）<input type="number" name="llm_timeout" min="1"></label>
+<button value="llm">测试模型连通性</button></fieldset>
+<fieldset><legend>后端执行 Agent</legend>
+<label>适配器<select name="backend_adapter"><option>codex</option><option>claude_code</option><option>openai_compat_agent</option><option>http_webhook</option><option>cli_command</option><option>mock</option></select></label>
+<label data-adapters="codex claude_code openai_compat_agent">Model<input name="backend_model"></label>
+<label data-adapters="openai_compat_agent">Base URL<input name="backend_base_url"></label>
+<label data-adapters="openai_compat_agent">API Key<input name="backend_api_key" type="password"></label>
+<label data-adapters="codex claude_code cli_command">CLI 路径<input name="backend_cli_path" placeholder="留空使用 PATH"></label>
+<label data-adapters="cli_command">命令模板（JSON 参数数组）<textarea name="backend_command"></textarea></label>
+<label data-adapters="http_webhook">Webhook URL<input name="backend_webhook_url"></label>
+<label data-adapters="http_webhook">中断回调 URL<input name="backend_interrupt_url"></label>
+<label data-adapters="http_webhook">Bearer Token<input type="password" name="backend_token"></label>
+<label>执行超时（秒）<input type="number" name="backend_timeout" min="1"></label>
+<button value="backend">检测 Agent 可用性</button></fieldset>
+<p>检测时会应用当前配置。密钥留空保留，页面输入的密钥仅在服务进程内保存。</p>
+<output id="settings-status" aria-live="polite"></output><button value="save">保存配置</button>
+</form></dialog></body></html>

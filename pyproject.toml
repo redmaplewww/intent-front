@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "intent-front"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["fastapi>=0.115", "uvicorn>=0.27", "pydantic>=2.7", "httpx>=0.27"]
+[project.optional-dependencies]
+codex = ["openai-codex==0.171.0"]
+test = ["pytest>=8"]
+[project.scripts]
+intent-front = "intent_front.server:main"
+[tool.setuptools.packages.find]
+include = ["intent_front*"]
+[tool.setuptools.package-data]
+intent_front = ["static/*"]

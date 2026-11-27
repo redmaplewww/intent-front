@@ -1,0 +1,63 @@
+:root { color-scheme:light; --sheet:#fff; --sheet-2:#faf9f6; --sheet-3:#eeeae3; --bubble-bg:#e4eee9;
+  --ink:#252d2b; --ink-soft:#4a5852; --ink-blue:#215c51; --line:#dbddd7; --line-strong:#bac5bc;
+  --accent:#326757; --on-accent:white; font:16px/1.5 system-ui,sans-serif; color:var(--ink); background:#f1f2ee; }
+* {box-sizing:border-box;} [hidden]{display:none!important;} body{margin:0;} main{max-width:1480px;margin:auto;padding:1.25rem 2vw;}
+button{cursor:pointer;} button,input,select,textarea{font:inherit;color:inherit;} h1,h2,h3{line-height:1.2;}
+#notice:not(:empty){display:block;position:fixed;bottom:.75rem;right:.75rem;background:var(--ink);color:white;padding:.6rem 1rem;border-radius:.5rem;z-index:2;}
+dialog {border:1px solid var(--line);border-radius:12px;background:var(--sheet);color:inherit;max-height:95vh;max-width:96vw;}
+#settings{margin:0 0 0 auto;width:min(440px,96vw);height:100dvh;max-height:100dvh;border-radius:12px 0 0 12px;overflow:auto;}
+dialog::backdrop{background:#15231d66;} dialog header{display:flex;align-items:center;justify-content:space-between;}
+dialog label{display:grid;gap:.15rem;margin:.6rem 0;}dialog :is(input,select,textarea,button){padding:.4rem .65rem;border:1px solid var(--line-strong);border-radius:6px;background:white;}
+fieldset{margin:.8rem 0;border:1px solid var(--line);border-radius:8px;}legend{font-weight:650;}#settings-status{display:block;color:var(--ink-blue);}
+.featureslot-intent-front { overflow-wrap: anywhere; }
+.intent-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+.intent-layout > section, .intent-layout > div > :is(section, details) {
+  background: var(--sheet-2); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; min-width: 0;
+}
+.intent-layout > div { display: grid; gap: 1rem; min-width: 0; }
+.intent-layout h2, .intent-layout h3 { margin: 0 0 .6rem; }
+.intent-layout summary { cursor: pointer; font-weight: 600; }
+.intent-layout details details { margin-block: .6rem; }
+.intent-layout pre, .intent-layout p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.intent-layout :is(textarea, input, select) { width: 100%; min-width: 0; box-sizing: border-box; margin: .4rem 0; }
+.intent-layout textarea { resize: vertical; }
+.intent-layout iframe { width: 100%; height: 20rem; border: 1px solid var(--line); background: white; }
+.intent-layout button { margin: .2rem .3rem .2rem 0; }
+.intent-layout output { margin-inline: .4rem; }
+.intent-log { min-height: 8rem; max-height: 49vh; overflow: auto; }
+.intent-log article { padding-block: .5rem; border-bottom: 1px solid var(--line); }
+.intent-log p { margin-block: .25rem; }
+@media (max-width: 850px) { .intent-layout { grid-template-columns: minmax(0, 1fr); } }
+
+.intent-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin-bottom: 1rem; }
+.intent-bar h1 { margin-right: auto; font-size: 1.55rem; font-weight: 650; }
+.intent-bar select {
+  min-width: 0; max-width: min(100%, 260px); height: 2.4rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.intent-bar small { color: var(--ink-blue); }
+.featureslot-intent-front :is(input, select, textarea, button) {
+  background: var(--sheet); border: 1px solid var(--line-strong); border-radius: 8px;
+  color: var(--ink); padding: .45rem .7rem; font: inherit;
+}
+.featureslot-intent-front button { cursor: pointer; }
+.featureslot-intent-front button:hover { border-color: var(--accent); }
+.intent-layout form { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.intent-layout form textarea { flex: 1 0 100%; min-height: 5rem; }
+.intent-layout button[type=submit] { background: var(--accent); color: var(--on-accent); font-weight: 650; padding-inline: 1.25rem; }
+.intent-layout form :is(small, output) { color: var(--ink-soft); font-size: .83rem; }
+.intent-layout :is(h2, h3) { font-weight: 650; }
+.intent-log { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; padding-block: .5rem; }
+.intent-log article { padding: .6rem .85rem; border: 0; border-radius: 10px; background: var(--sheet-3); max-width: 92%; }
+.intent-log article[data-role=user] { align-self: flex-end; background: var(--bubble-bg); border: 1px solid var(--line-strong); }
+.intent-log strong { color: var(--ink-soft); font-size: .8rem; }
+.intent-layout li button { margin-left: .5rem; padding: .1rem .45rem; font-size: .8rem; }
+@media (max-width: 720px) {
+  .featureslot-intent-front { min-width: 0; padding-inline: .75rem; }
+  .intent-layout > section, .intent-layout > div > :is(section, details) { padding: .75rem; }
+}
+
+@media (min-width: 851px) {
+  .intent-profile-body { max-height: min(340px, 38vh); overflow-y: auto; }
+  .intent-layout > section { position: sticky; top: 0; }
+}
