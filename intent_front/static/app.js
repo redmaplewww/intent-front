@@ -1,3 +1,4 @@
+import {compact, previewMode, renderPreview, openPreview, setupSidecar} from "./sidecar.js";
 const API = "/v1/intent-front";
 const savedSession = "intent-front.session";
 const $ = (selector) => document.querySelector(selector);
@@ -25,6 +26,7 @@ async function mount({ signal, notify }) {
   async function request(path2, method = "GET", body) {
     const res = await fetch(url(path2), { method, signal, headers: {
       "X-Intent-Token": accessToken,
+      ...(path2 === "/desktop/inject" && window.pywebview?.token ? {"X-Sidecar-Window":window.pywebview.token} : {}),
       "Content-Type": "application/json"
     }, body: body === void 0 ? void 0 : JSON.stringify(body) });
     const data = await res.json();
@@ -140,7 +142,9 @@ async function mount({ signal, notify }) {
   }), candidate, confirm);
   $("#rules").append(materials, extraction);
   let selectedVersion = "", latestSnapshot;
+  const sidecar = compact ? setupSidecar({request, connect, session: () => sid, notify}) : null;
   function fill(text) {
+    sidecar?.tab("chat");
     input.value = text;
     input.focus();
   }
@@ -238,6 +242,7 @@ async function mount({ signal, notify }) {
     const run = s.runs.at(-1);
     const backState = run ? ({completed: "已交付 v" + run.intent_version, failed: "执行失败", running: "v" + run.intent_version + " 执行中"})[run.status] || states[run.status] : "待命";
     setStage("#back-node", backState, run?.status === "running" ? "active" : run?.status || "");
+    sidecar?.update(frontState, backState, busy, run, brief?.intent_version || 0);
     const visibleRuns = s.runs.filter((r, i) => i === s.runs.length - 1 || ["running", "waiting_decision"].includes(r.status));
     for (const r of visibleRuns) {
       const row = make("p", "v" + r.intent_version + " · " + states[r.status] + " ");
@@ -278,7 +283,8 @@ async function mount({ signal, notify }) {
       await navigator.clipboard.writeText(artifact.artifact_content || artifact.artifact_ref || artifact.summary);
       notify("已复制");
     }));
-    if (artifact?.artifact_content) {
+    if (artifact && compact) toolbar.append(button("在浏览器打开", () => openPreview(sid, artifact.intent_version)));
+    if (artifact?.artifact_content && !compact) {
       const content = artifact.artifact_content;
       if (/^\s*(?:<!doctype html|<html[\s>])/i.test(content)) {
         const frame = make("iframe");
@@ -361,6 +367,7 @@ async function mount({ signal, notify }) {
   signal.addEventListener("abort", () => stream?.abort(), { once: true });
   const ready = (async () => {
     await scopes();
+    if (sidecar && await sidecar.restore()) return;
     const previous = sessionStorage.getItem(savedSession);
     if (previous) {
       try {
@@ -410,7 +417,12 @@ const status = document.querySelector('#settings-status');
 
 const login = document.querySelector('#login');
 let config;
-function notify(text) { notice.textContent = text; }
+let noticeTimer;
+function notify(text) {
+  clearTimeout(noticeTimer);
+  notice.textContent = text;
+  if (text) noticeTimer = setTimeout(() => { notice.textContent = ""; }, 4500);
+}
 
 async function settingsRequest(path = '', method = 'GET', body) {
   const response = await fetch(API + '/settings' + path, {
@@ -418,7 +430,9 @@ async function settingsRequest(path = '', method = 'GET', body) {
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   if (response.status === 401) {
-    login.showModal();
+    if (document.body.dataset.mode === "capsule") {
+      login.dataset.pending = "true";
+    } else if (!login.open) login.showModal();
     throw Error('请输入访问令牌');
   }
   const data = await response.json();
@@ -483,6 +497,7 @@ let mounted = false;
 async function start() {
   try {
     display(await settingsRequest());
+    if (previewMode) return await renderPreview(accessToken);
     if (!mounted) {
       mounted = true;
       await mount({root:document.querySelector('main'), signal:new AbortController().signal, notify});

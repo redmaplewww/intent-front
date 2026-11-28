@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 import uvicorn
@@ -38,18 +39,32 @@ def create_app(data_dir=None, token=None):
     async def health():
         return {"ok": True}
 
+    @app.get("/", include_in_schema=False)
+    async def index():
+        return FileResponse(Path(__file__).parent / "static" / "index.html", headers={
+            "Content-Security-Policy": "default-src 'self'; script-src 'self'; connect-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' about:; "
+            "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        })
+
     app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))
     return app
 
 
-def main():
+def main(desktop=False):
     env = environment()
     parser = argparse.ArgumentParser(description="独立意图工作台")
     parser.add_argument("--host", default=env.get("INTENT_FRONT_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int, default=int(env.get("INTENT_FRONT_PORT", "8765")))
+    parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--data-dir", default=env.get("INTENT_FRONT_DATA_DIR", "./data"))
     parser.add_argument("--token", default=env.get("INTENT_FRONT_TOKEN"))
+    parser.add_argument("--desktop", action="store_true", default=desktop)
     args = parser.parse_args()
+    if args.desktop:
+        from .desktop import launch
+        return launch(create_app(args.data_dir, args.token), args.port if args.port is not None else int(env.get("INTENT_FRONT_PORT") or 0))
+    if args.port is None:
+        args.port = int(env.get("INTENT_FRONT_PORT") or 8765)
     if args.host not in ("localhost", "127.0.0.1", "::1") and not args.token:
         parser.error("对外监听请设置 INTENT_FRONT_TOKEN 或 --token")
     uvicorn.run(create_app(args.data_dir, args.token), host=args.host, port=args.port)

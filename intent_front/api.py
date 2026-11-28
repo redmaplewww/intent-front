@@ -6,7 +6,9 @@ from urllib.parse import urlsplit
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
+from .workspace import Workspaces, export_brief
+from html import escape
 from pydantic import Field
 
 from . import revision
@@ -15,6 +17,15 @@ from .models import SessionSnapshot
 from .lrv_loop import IntentFrontService, ModelError
 from .models import StrictModel, WorkScopeProfile
 from .scope import draft_scope_from_doc
+
+
+class BindBody(StrictModel):
+    path: str = Field(min_length=1)
+    new_session: bool = False
+
+
+class InjectBody(StrictModel):
+    text: str = Field(min_length=1, max_length=512 * 1024)
 
 
 class SessionBody(StrictModel):
@@ -89,6 +100,49 @@ def install(app, service, store, token=None):
 
     async def session(sid: str):
         return require(service.session, sid)
+
+    workspaces = Workspaces(store.path.parent)
+
+    @router.get("/workspaces")
+    async def list_workspaces():
+        return workspaces.all()
+
+    @router.post("/workspaces/bind")
+    async def bind_workspace(body: BindBody):
+        try:
+            return workspaces.bind(service, body.path, body.new_session)
+        except (OSError, ValueError, RuntimeError):
+            raise HTTPException(422, "目录不存在、无法读取或规则文件无效") from None
+
+    @router.get("/sessions/{sid}/brief/export")
+    async def brief_export(s=Depends(session)):
+        return export_brief(s)
+
+    @router.post("/desktop/inject")
+    async def inject(body: InjectBody, request: Request):
+        callback = getattr(app.state, "desktop_inject", None)
+        window_token = getattr(app.state, "desktop_window_token", None)
+        if window_token and not compare_digest(window_token, request.headers.get("X-Sidecar-Window", "")):
+            callback = None
+        pasted = callback and await asyncio.to_thread(callback, body.text)
+        return {"ok": True, "mode": "pasted" if pasted else "clipboard_fallback"}
+
+    @router.get("/sessions/{sid}/artifacts/{version}/preview")
+    async def artifact_preview(version: int, s=Depends(session)):
+        item = next((a for a in [s.current_artifact, *reversed(s.historical_artifacts)]
+                     if a and a.intent_version == version), None)
+        if item is None:
+            raise HTTPException(404, "找不到此版本产物")
+        content = item.artifact_content or item.summary
+        headers = {"Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; "
+                   "img-src data:; frame-src 'self' about:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                   "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
+        if content.lstrip().lower().startswith(("<html", "<!doctype html")):
+            html = ('<!doctype html><meta charset=utf-8><title>产物预览</title>'
+                    '<style>body{margin:0}iframe{border:0;width:100vw;height:100vh;display:block}</style>'
+                    '<iframe title="产物" sandbox referrerpolicy="no-referrer" srcdoc="' + escape(content) + '"></iframe>')
+            return HTMLResponse(html, headers=headers)
+        return PlainTextResponse(content, headers=headers)
 
     @router.get("/scopes")
     async def scopes():

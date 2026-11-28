@@ -90,3 +90,39 @@ dialog label {margin:.5rem 0}
   .intent-log {height:auto;min-height:9rem;max-height:48dvh}
   .ledger-scroll {max-height:42dvh}
 }
+.aux {display:none}
+body[data-mode=capsule] {background:#14513e}
+body[data-mode=capsule] main {display:none}
+body[data-mode=capsule] #capsule {display:block;width:100%;height:100dvh;background:#14513e;color:white;border:1px solid #609781;font-weight:650}
+body[data-mode=sidecar] main {width:min(100%,460px);margin:0 auto;padding:10px;height:100dvh;display:flex;flex-direction:column;gap:6px}
+body[data-mode=sidecar] :where(.mast,.pipeline,.role,.card>.sub,.outputs,.workspace,.chat) {display:none}
+body[data-mode=sidecar] .aux {display:block}
+body[data-mode=sidecar] :is(#side-brief,#capsule,#inject) {display:none}
+body[data-mode=sidecar] #brief {display:none}
+.side-head div,.side-head nav,#side-tabs {align-items:center;gap:.35rem}
+.side-head div,.side-head nav {display:flex}.side-head div {justify-content:space-between}.side-head nav {flex-wrap:wrap;margin:.35rem 0}
+.side-head button {font-size:.8rem;padding:.3rem .5rem}
+#project-name,#compact-status {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+#compact-status {background:#e5efe7;font-size:.76rem;padding:.35rem;border-radius:6px}
+body[data-mode=sidecar] .workspace,body[data-mode=sidecar][data-tab=brief] #side-brief {display:block;flex:1;min-height:0;overflow:auto}
+body[data-mode=sidecar][data-tab=brief] .workspace {display:none}
+body[data-mode=sidecar][data-tab=chat] .chat {display:flex;flex-direction:column;height:100%}
+body[data-mode=sidecar] .intent-log {flex:1;min-height:0;max-height:none}
+body[data-mode=sidecar] .scope-strip {margin:.3rem 0}
+body[data-mode=sidecar] .card {padding:10px}
+body[data-mode=sidecar] h2 {font-size:1rem}
+body[data-mode=sidecar]:is([data-tab=ledger],[data-tab=artifact]) .outputs {display:block}
+body[data-mode=sidecar][data-tab=ledger] .outputs>section:last-child,
+body[data-mode=sidecar][data-tab=artifact] .outputs>section:first-child {display:none}
+body[data-mode=sidecar] .ledger-scroll {max-height:none}
+body[data-mode=sidecar]:is([data-tab=brief],[data-tab=chat]) #inject {display:block;background:var(--green);color:white}
+body[data-mode=sidecar] #side-tabs {display:flex}
+#side-tabs button {flex:1;border-color:transparent;background:transparent}
+#side-tabs [aria-pressed=true] {background:#dcece2;color:#14513e;font-weight:bold}
+#manual-copy textarea {width:100%;height:45vh}
+body[data-mode=preview] main {padding:0;max-width:none}
+body[data-mode=preview] main>:not(iframe){display:none}
+body[data-mode=preview] main>iframe {display:block;width:100%;height:100dvh;border:0}
+
+#notice {pointer-events:none}
+body[data-mode=sidecar] #notice:not(:empty) {bottom:3.5rem}
