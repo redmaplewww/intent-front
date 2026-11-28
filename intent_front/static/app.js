@@ -1,6 +1,7 @@
 const API = "/v1/intent-front";
 const savedSession = "intent-front.session";
-async function mount({ root, signal, notify }) {
+const $ = (selector) => document.querySelector(selector);
+async function mount({ signal, notify }) {
   const url = (path2) => API + path2;
   const make = (tag, text = "") => {
     const node = document.createElement(tag);
@@ -30,9 +31,7 @@ async function mount({ root, signal, notify }) {
     if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "请求失败 HTTP " + res.status);
     return data;
   }
-  const layout = make("div");
-  layout.className = "intent-layout";
-  const chat = make("section"), right = make("div"), log = make("div"), composer = make("form");
+  const log = $("#chat-log"), composer = $("#composer");
   const input = make("textarea"), status = make("output");
   input.setAttribute("aria-label", "输入消息");
   input.placeholder = "说说你的需求，也可以随时补充或改口";
@@ -65,21 +64,15 @@ async function mount({ root, signal, notify }) {
   input.onblur = input.onpointerdown = () => {
     submittedEnter = false;
   };
-  chat.append(make("h2", "对话"), log, composer);
-  const scopeBody = make("div"), ledger = make("div"), proposal = make("div");
-  const profileBody = make("div");
-  profileBody.className = "intent-profile-body";
-  profileBody.append(scopeBody, ledger, proposal);
-  const profileCard = details("工作范围与当前意图", profileBody);
-  profileCard.open = true;
-  const artifacts = make("section"), preview = make("div"), runs = make("div"), history = make("div");
-  artifacts.append(make("h2", "后端产物"), runs, preview, history);
-  right.append(profileCard, artifacts);
-  layout.append(chat, right);
-  const bar = make("header");
-  bar.className = "intent-bar";
-  bar.append(make("h1", "意图协作"));
-  root.append(bar, layout);
+  const ledger = $("#ledger"), proposal = $("#proposal"), scopeBody = $("#scope-details");
+  const preview = $("#preview"), runs = $("#runs"), briefPanel = $("#brief");
+  $("#open-rules").onclick = () => $("#rules").showModal();
+  $("#bridge").onclick = () => {
+    briefPanel.open = true;
+    briefPanel.querySelector("summary").focus();
+    briefPanel.scrollIntoView({block: "center"});
+  };
+  $("#enlarged").onclose = () => $("#large-frame").replaceChildren();
   const sessions = make("select");
   sessions.setAttribute("aria-label", "历史会话");
   sessions.onchange = () => void connect(sessions.value).catch(error);
@@ -113,8 +106,10 @@ async function mount({ root, signal, notify }) {
     await ready;
     await connect((await request("/sessions", "POST", { scope_id: options.value || null })).session_id);
   });
-  bar.append(sessions, create, document.querySelector("#config-button"), document.querySelector("#active-config"));
-  const materials = details("资料挂载", options);
+  $("#session-tools").prepend(sessions, create);
+  $("#scope-choice").append(options);
+  const materials = make("section");
+  materials.append(make("h3", "挂载会话资料"));
   const file = make("input");
   file.type = "file";
   file.accept = ".txt,.md,.json";
@@ -143,7 +138,7 @@ async function mount({ root, signal, notify }) {
     candidate.textContent = JSON.stringify(draft, null, 2);
     confirm.hidden = false;
   }), candidate, confirm);
-  artifacts.before(materials, extraction);
+  $("#rules").append(materials, extraction);
   let selectedVersion = "", latestSnapshot;
   function fill(text) {
     input.value = text;
@@ -162,14 +157,28 @@ async function mount({ root, signal, notify }) {
       return row;
     }));
     if (!s.messages.length) {
-      log.append(make("p", "可以先讨论需求，也可以直接交代要做的事。"));
-      for (const sample of ["先聊聊，别动手。我想让值班交接单更清晰", "帮我起草一份可复制的交接清单"]) {
-        log.append(button(sample, async () => fill(sample)));
-      }
+      const guide = make("section");
+      guide.className = "guide";
+      guide.append(make("h3", "从一句需求开始"));
+      const steps = make("ol");
+      for (const step of ["聊需求，或挂载业务规则", "在意图账本核对约束与红线", "确认后异步派工，在产物区预览成品"]) steps.append(make("li", step));
+      guide.append(steps);
+      for (const [label, sample] of [
+        ["先聊聊（不派工）", "先聊聊，别动手。我想让值班交接单更清晰"],
+        ["防踩红线", "帮我设计一个审批处置台，先对齐哪些高风险项必须锁死、不能一键放行"],
+        ["直接出单页草稿", "帮我起草一份可复制的值班交接单 HTML 页面，直接出稿"]
+      ]) guide.append(button(label, async () => fill(sample)));
+      log.append(guide);
     }
-    if (atBottom) log.scrollTop = log.scrollHeight;
-    const latest = s.events.at(-1);
-    status.textContent = latest?.kind === "lrv.status" ? latest.data.stage === "v_case_check" ? "正在核对案例…" : "正在理解…" : "";
+    if (atBottom && s.messages.length) log.scrollTop = log.scrollHeight;
+    const trigger = s.messages.filter(m => m.role !== "assistant").at(-1);
+    const busy = trigger?.status === "received";
+    const stage = busy && s.events.slice().reverse().find(e => e.kind === "lrv.status" && e.data.msg_id === trigger.msg_id);
+    const frontState = busy ? (stage?.data.stage === "v_case_check" ? "正在核对红线 V…" : "正在理解 L…")
+      : trigger?.status === "replied" ? "已对齐" : trigger?.status === "failed" ? "理解失败" : "待命";
+    setStage("#front-node", frontState, busy ? "active" : trigger?.status === "failed" ? "failed" : "");
+    status.textContent = busy ? frontState : "";
+    $("#scope-name").textContent = "规则档案：" + (s.scope?.domain || "尚未关联（自由对话模式）");
     scopeBody.replaceChildren(make("p", s.scope ? s.scope.domain + " · " + s.scope.role : "尚未关联工作范围"));
     if (s.scope) {
       const sc = s.scope;
@@ -183,26 +192,38 @@ async function mount({ root, signal, notify }) {
       scopeBody.append(details("查看档案", ...rules.map((text) => make("p", text))));
     }
     const l = s.ledger;
-    ledger.replaceChildren(make("h3", l.goal || "当前意图"));
-    const columns = [
-      ["已确认", l.confirmed.map((c) => c.text)],
-      ["暂定假设", l.assumptions.map((a) => a.text)],
-      ["业务硬前提", l.domain_rules.map((r) => r.rule)],
-      ["已否决", l.rejected.map((r) => r.belief + " · " + r.reason)],
-      ["待确认", l.open_gaps]
-    ];
-    for (const [name, rows] of columns) if (rows.length) {
-      const ul = make("ul");
-      for (const raw of rows) {
-        const text = raw.replace(/[(（]msg\s+[0-9a-f-]+[)）]/gi, "").trim();
-        const item = make("li", text);
-        if (["已确认", "暂定假设"].includes(name)) {
-          item.append(button("纠正", async () => fill("纠正「" + text + "」：")));
-        }
-        ul.append(item);
-      }
-      ledger.append(make("strong", name), ul);
+    ledger.replaceChildren();
+    function clause(group, text, tone) {
+      const item = make("li", text);
+      item.dataset.tone = tone;
+      item.append(button("纠正", async () => fill("纠正「" + text + "」：")));
+      group.append(item);
     }
+    for (const [name, tone, values] of [
+      ["当前目标 Goal", "goal", l.goal ? [l.goal] : []],
+      ["已确认约束", "confirmed", l.confirmed.map(c => c.text)],
+      ["业务硬前提 / 红线", "rule", l.domain_rules.map(r => r.rule)],
+      ["已否决做法", "rejected", l.rejected.map(r => r.belief + " · 否决原因：" + r.reason)],
+      ["暂定假设 / 待确认缺口", "pending", [...l.assumptions.map(a => a.text), ...l.open_gaps]]
+    ]) {
+      if (!values.length) continue;
+      const label = make("strong", name), list = make("ul");
+      label.className = "tag " + tone;
+      for (const raw of values) clause(list, raw.replace(/[(（]msg\s+[0-9a-f-]+[)）]/gi, "").trim(), tone);
+      ledger.append(label, list);
+    }
+    if (!ledger.childElementCount) ledger.append(make("p", "开始对话后，这里会实时沉淀你的目标、已确认约束、业务红线和已否决做法。"));
+    const brief = s.briefs.at(-1), body = $("#brief-body");
+    $("#dispatch-state").textContent = brief ? "已派发 v" + brief.intent_version : "尚未派工";
+    body.replaceChildren();
+    if (brief) {
+      const fields = make("dl");
+      for (const [key, label] of [["goal","目标"], ["must_keep","必须保留"], ["do_not","严禁事项"], ["delta_from_prev","变更说明"], ["done_when","验收条件"]]) {
+        const value = brief[key];
+        fields.append(make("dt", label), make("dd", (Array.isArray(value) ? value.join("\n") : value) || "无"));
+      }
+      body.append(make("strong", "v" + brief.intent_version + " · " + brief.mode), fields);
+    } else body.append(make("p", "尚未向后端派发简报（当前处于纯对齐阶段）"));
     proposal.replaceChildren();
     const prop = s.scope_proposal;
     if (prop) proposal.append(
@@ -214,9 +235,13 @@ async function mount({ root, signal, notify }) {
     );
     runs.replaceChildren();
     const states = { running: "执行中", waiting_decision: "等待决定", failed: "失败", interrupted: "已停止", completed: "已完成" };
+    const run = s.runs.at(-1);
+    const backState = run ? ({completed: "已交付 v" + run.intent_version, failed: "执行失败", running: "v" + run.intent_version + " 执行中"})[run.status] || states[run.status] : "待命";
+    setStage("#back-node", backState, run?.status === "running" ? "active" : run?.status || "");
     const visibleRuns = s.runs.filter((r, i) => i === s.runs.length - 1 || ["running", "waiting_decision"].includes(r.status));
     for (const r of visibleRuns) {
       const row = make("p", "v" + r.intent_version + " · " + states[r.status] + " ");
+      row.className = "run " + r.status;
       if (["running", "waiting_decision"].includes(r.status)) row.append(button("暂停 / 停止后端", async () => {
         await request(path() + "/stop", "POST", { run_id: r.run_id });
       }));
@@ -244,9 +269,12 @@ async function mount({ root, signal, notify }) {
       selectedVersion = version.value;
       render(latestSnapshot);
     };
-    preview.prepend(version);
+    const toolbar = make("div");
+    toolbar.className = "toolbar";
+    toolbar.append(version);
+    preview.prepend(toolbar);
     if (!selectedVersion && s.artifact_notice) preview.append(make("strong", s.artifact_notice));
-    if (artifact) preview.append(button("一键复制", async () => {
+    if (artifact) toolbar.append(button("一键复制", async () => {
       await navigator.clipboard.writeText(artifact.artifact_content || artifact.artifact_ref || artifact.summary);
       notify("已复制");
     }));
@@ -261,13 +289,18 @@ async function mount({ root, signal, notify }) {
         template.content.querySelectorAll("meta,base,script,iframe,object,embed,link,form").forEach((el) => el.remove());
         template.content.querySelectorAll("[href]").forEach((el) => el.removeAttribute("href"));
         frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">` + template.innerHTML;
+        toolbar.append(button("全屏预览", async () => {
+          $("#preview-heading").textContent = frame.title;
+          $("#large-frame").replaceChildren(frame.cloneNode());
+          $("#enlarged").showModal();
+        }));
         preview.append(frame);
       } else {
         preview.append(make("pre", content));
       }
     }
     if (artifact?.artifact_ref) preview.append(make("small", artifact.artifact_ref));
-    history.replaceChildren();
+
   }
   async function connect(id) {
     const generation = ++epoch;
@@ -374,7 +407,7 @@ const panel = document.querySelector('#settings');
 const notice = document.querySelector('#notice');
 const form = document.querySelector('#settings-form');
 const status = document.querySelector('#settings-status');
-const badge = document.querySelector('#active-config');
+
 const login = document.querySelector('#login');
 let config;
 function notify(text) { notice.textContent = text; }
@@ -402,9 +435,15 @@ function showFields() {
     label.hidden = !label.dataset.providers.split(' ').includes(provider);
   }
 }
+function setStage(selector, text, state) {
+  const node = $(selector);
+  node.dataset.state = state;
+  node.querySelector("output").textContent = text;
+}
 function display(value) {
   config = value;
-  badge.textContent = (value.llm_provider === 'demo' ? '本地演示' : value.llm_model) + ' · ' + value.backend_adapter;
+  $("#front-model").textContent = value.llm_provider === "demo" ? "demo" : value.llm_model;
+  $("#back-model").textContent = value.backend_adapter;
 }
 function populate() {
   for (const input of form.elements) {
@@ -420,7 +459,7 @@ function populate() {
 }
 document.querySelector('#config-button').onclick = async () => {
   try {
-    display(await settingsRequest());
+    if (!config) return;
     populate();
     panel.showModal();
   } catch (e) { notify(e.message); }
@@ -459,8 +498,3 @@ document.querySelector('#login-form').onsubmit = event => {
   void start();
 };
 void start();
-setInterval(async () => {
-  if (mounted && !document.hidden && !panel.open && !login.open) {
-    try { display(await settingsRequest()); } catch (e) { notify(e.message); }
-  }
-}, 15000);

@@ -1,8 +1,40 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>意图协作工作台</title><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>
-<body><button type="button" id="config-button">配置</button><small id="active-config"></small>
-<main class="featureslot-intent-front"></main><output id="notice" aria-live="polite"></output>
+<title>Intent Front · 异步意图协作台</title><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>
+<body>
+<main>
+  <header class="mast">
+    <div><h1><span lang="en">Intent Front</span> · 异步意图协作台</h1>
+      <p>前端只负责把需求聊透、守住业务红线；确认后编译成结构化简报，异步派给后端 Agent 执行。</p>
+    </div>
+    <div class="actions" id="session-tools"><button type="button" id="config-button">配置前后端</button></div>
+  </header>
+  <section class="pipeline" aria-label="实时前后端协作管线">
+    <div id="front-node" class="stage"><strong>① 前端 · 意图对齐层</strong><small>L → R → V · 学习、复述、核验</small><div><code id="front-model">…</code><output>待命</output></div></div>
+    <button id="bridge" type="button" aria-controls="brief" class="bridge"><strong>IntentBrief →</strong><span>交接简报 · <b id="dispatch-state">尚未派工</b></span></button>
+    <div id="back-node" class="stage"><strong>② 后端 · 执行 Agent 层</strong><small>接收简报 · 执行与交付</small><div><code id="back-model">…</code><output>待命</output></div></div>
+  </section>
+  <div class="workspace">
+    <section class="card chat"><h2>前端 · 意图对齐对话</h2><span class="role">只对齐、复述、拦红线，不擅自派工</span>
+      <div class="scope-strip"><span id="scope-name"></span><button id="open-rules">挂载资料 / 管理规则档案</button></div>
+      <div id="chat-log" class="intent-log" role="log" aria-label="对话记录"></div><form id="composer"></form>
+    </section>
+    <div class="outputs">
+      <section class="card"><h2>① 前端沉淀：意图账本</h2><p class="sub">每轮对话自动提炼，确认后编译成简报发给后端；任意条款可点「纠正」</p>
+        <div class="ledger-scroll"><div id="ledger"></div><div id="proposal"></div></div>
+        <details id="brief"><summary>透视：发给后端的简报 IntentBrief</summary><div id="brief-body"></div></details>
+      </section>
+      <section class="card"><h2>② 后端交付：异步执行与产物预览</h2><p class="sub">后端在后台独立运行，执行期间左侧可随时插话查进度或改口；旧版结果自动归档不覆盖新版</p>
+        <div id="runs"></div><div id="preview"></div>
+      </section>
+    </div>
+  </div>
+</main>
+<dialog id="rules" aria-labelledby="rules-heading"><header><h2 id="rules-heading">资料与规则档案</h2><form method="dialog"><button>关闭</button></form></header>
+  <section id="scope-choice"><h3>新会话的工作范围</h3></section><section id="scope-details"></section>
+</dialog>
+<dialog id="enlarged" aria-labelledby="preview-heading"><header><h2 id="preview-heading">产物预览</h2><form method="dialog"><button>关闭</button></form></header><div id="large-frame"></div></dialog>
+<output id="notice" aria-live="polite"></output>
 <dialog id="login"><form id="login-form"><label>访问令牌<input id="token" type="password" required></label><button>进入工作台</button></form></dialog>
 <dialog id="settings"><header><h2>工作台配置</h2><button type="button" id="close-settings">关闭</button></header>
 <form id="settings-form"><fieldset><legend>前端意图模型</legend>
