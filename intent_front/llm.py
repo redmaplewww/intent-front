@@ -1,4 +1,7 @@
 import asyncio
+from contextlib import AsyncExitStack
+from ipaddress import IPv6Interface
+from threading import Lock
 import json
 import os
 import shutil
@@ -9,7 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from .config import environment
-from .backends.process import owned_process
+
 
 PROMPTS = {
     "scope_notes": "从授权资料摘出岗位、对象、交接规则、红线、正常与异常案例，忠实保留事实。",
@@ -31,6 +34,42 @@ PROMPTS = {
 }
 
 
+_proxy_env_lock = Lock()
+
+
+def async_client(**kwargs):
+    """Construct an HTTPX client, retrying its IPv6 NO_PROXY parsing bug."""
+    with _proxy_env_lock:
+        try:
+            return httpx.AsyncClient(**kwargs)
+        except httpx.InvalidURL:
+            key = "no_proxy" if "no_proxy" in os.environ else "NO_PROXY"
+            original = os.environ.get(key, "")
+            entries = original.split(",")
+            has_cidr = False
+            for i, entry in enumerate(entries):
+                host = entry.strip()
+                if "/" not in host or ":" not in host:
+                    continue
+                try:
+                    address = IPv6Interface(host)
+                except ValueError:
+                    continue
+                has_cidr = True
+                # Only a /128 can be replaced by a single host without narrowing the bypass.
+                if address.network.prefixlen == 128:
+                    entries[i] = str(address.ip)
+            if not has_cidr or not kwargs.get("trust_env", True):
+                raise
+            try:
+                os.environ[key] = ",".join(entries)
+                return httpx.AsyncClient(**kwargs)
+            except httpx.InvalidURL:
+                return httpx.AsyncClient(**{**kwargs, "trust_env": False})
+            finally:
+                os.environ[key] = original
+
+
 class ModelError(Exception):
     def __init__(self, message, retryable=False):
         super().__init__(message)
@@ -39,6 +78,7 @@ class ModelError(Exception):
 
 def inference_worker():
     """Run only inside the vault-injected child. Never return headers or URLs."""
+    print("INTENT_VAULT_READY", flush=True)
     payload = json.load(sys.stdin.buffer)
     try:
         root = (
@@ -50,12 +90,15 @@ def inference_worker():
             raise ValueError("endpoint")
         if not root.endswith("/v1"):
             root += "/v1"
-        response = httpx.post(
-            root + "/chat/completions",
-            timeout=payload["timeout"],
-            headers={"Authorization": "Bearer " + os.environ["INTENT_VAULT_KEY"]},
-            json=payload["request"],
-        )
+        async def post():
+            async with async_client(timeout=payload["timeout"]) as client:
+                return await client.post(
+                    root + "/chat/completions",
+                    headers={"Authorization": "Bearer " + os.environ["INTENT_VAULT_KEY"]},
+                    json=payload["request"],
+                )
+
+        response = asyncio.run(post())
         if response.is_error:
             result = {
                 "error": f"模型服务 HTTP {response.status_code}",
@@ -83,7 +126,8 @@ def completion_url(base):
 class FrontModel:
     def __init__(self, store, *, transport=None):
         self.store = store
-        self.client = httpx.AsyncClient(transport=transport)
+        self.vault_lock = asyncio.Lock()
+        self.client = async_client(transport=transport)
 
     async def complete(self, messages, *, structured=False):
         settings = self.store.get()
@@ -106,10 +150,30 @@ class FrontModel:
             args = [*inject, "--field", "url", "--env", "INTENT_VAULT_ENDPOINT", "--",
                     *inject, "--env", "INTENT_VAULT_KEY", "--", sys.executable, "-c",
                     "from intent_front.llm import inference_worker; inference_worker()"]
-            async with owned_process(args, stdout=asyncio.subprocess.PIPE,
-                                     stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL) as proc:
-                data = json.dumps({"request": request, "timeout": settings.llm_timeout}).encode()
-                output, _ = await asyncio.wait_for(proc.communicate(data), settings.llm_timeout + 15)
+            from .backends.process import owned_process
+
+            async def run_bridge(stack):
+                async with self.vault_lock:
+                    try:
+                        proc = await stack.enter_async_context(owned_process(args, stdout=asyncio.subprocess.PIPE,
+                            stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL))
+                        proc.stdin.write(json.dumps({"request": request, "timeout": settings.llm_timeout}).encode())
+                        await proc.stdin.drain()
+                        proc.stdin.close()
+                        # The injected worker has both credentials before it starts its network request.
+                        while line := await proc.stdout.readline():
+                            if line.startswith((b"INTENT_VAULT_READY", b"INTENT_RESPONSE ")):
+                                break
+                    except BaseException:
+                        # Reap a cancelled bridge before the next caller opens the vault.
+                        await stack.aclose()
+                        raise
+                output = line + await proc.stdout.read()
+                await proc.wait()
+                return proc, output
+
+            async with AsyncExitStack() as stack:
+                proc, output = await asyncio.wait_for(run_bridge(stack), settings.llm_timeout + 15)
                 frame = next((line for line in output.splitlines() if line.startswith(b"INTENT_RESPONSE ")), None)
                 if proc.returncode or not frame:
                     raise ModelError("凭据桥未就绪，请确认 twin 已解锁且条目可用。")

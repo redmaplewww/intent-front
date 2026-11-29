@@ -21,10 +21,10 @@ class Shell:
         with self._lock:
             if opened:
                 self._native.remember()
-            screen = self._webview.screens[0]
-            width, height = (min(430, screen.width), int(screen.height * .82)) if opened else (184, 46)
+            from .win32_sidecar import placed_bounds
+            x, y, width, height = placed_bounds(*self._native.get_work_area(), opened)
             self._window.resize(width, height)
-            self._window.move(screen.x + screen.width - width, screen.y + (screen.height - height) // 2)
+            self._window.move(x, y)
             self._open = opened
             mode = "sidecar" if opened else "capsule"
             self._window.evaluate_js(f"window.switchSidecarMode('{mode}')")
@@ -47,6 +47,9 @@ class Shell:
         return False
 
     def inject_text(self, text):
+        return self._inject(text)
+
+    def _inject(self, text, target_hwnd=None, expected_project=None, still_bound=None):
         with self._lock:
             if not self._open or not text or len(text) > 512 * 1024:
                 return False
@@ -56,7 +59,9 @@ class Shell:
             if not self._native.clipboard(text):
                 return False
             self.collapse()
-            if self._native.paste(previous):
+            pasted = (self._native.paste_anchored(target_hwnd, expected_project, still_bound) if expected_project is not None
+                      else self._native.paste(previous))
+            if pasted:
                 return True
             self._set(True)
             return False
@@ -89,16 +94,27 @@ def launch(app, port):
                 while thread.is_alive():
                     thread.join(.5)
                 return
-            from .win32_sidecar import Windows
+            from .win32_sidecar import Windows, placed_bounds
             native = Windows()
             shell = Shell(webview, native, origin)
-            screen = webview.screens[0]
+            area, dpi = native.get_work_area()
+            x, y, width, height = placed_bounds(area, dpi, False)
+            print(f"副驾工作区 {area}，DPI {dpi}，逻辑位置 ({x}, {y})，尺寸 {width}×{height}", flush=True)
+            hosts = app.state.hosts
+            native.project_index = hosts.project_index
+            def observed(hwnd, process, title):
+                def apply():
+                    try:
+                        hosts.report_focus(process_name=process, window_title=title, target_hwnd=hwnd, source="window")
+                    except (ValueError, OSError):
+                        hosts.clear_focus()
+                app.state.loop.call_soon_threadsafe(apply)
             shell._window = webview.create_window("意图副驾", origin + "/?mode=capsule", js_api=shell,
-                width=184, height=46, min_size=(150, 40), x=screen.x + screen.width - 184,
-                y=screen.y + (screen.height - 46) // 2, frameless=True, easy_drag=False, on_top=True)
+                width=width, height=height, min_size=(150, 40), x=x, y=y, frameless=True, easy_drag=False, on_top=True)
             app.state.desktop_window_token = webview.token
             app.state.desktop_inject = shell.inject_text
-            listener = threading.Thread(target=native.listen, args=(shell.toggle_drawer,), daemon=True)
+            app.state.desktop_anchor_inject = shell._inject
+            listener = threading.Thread(target=native.listen, args=(shell.toggle_drawer, observed), daemon=True)
             webview.start(listener.start, gui="edgechromium")
         except KeyboardInterrupt:
             pass
@@ -106,6 +122,7 @@ def launch(app, port):
             if native:
                 native.closed.set()
             app.state.desktop_inject = None
+            app.state.desktop_anchor_inject = None
             server.should_exit = True
             thread.join(5)
             if listener and listener.is_alive():

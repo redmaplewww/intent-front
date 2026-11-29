@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -24,9 +25,15 @@ def create_app(data_dir=None, token=None):
 
     @asynccontextmanager
     async def lifespan(app):
+        app.state.loop = asyncio.get_running_loop()
+        app.state.hosts.start()
+        watcher = asyncio.create_task(app.state.hosts.watch())
         try:
             yield
         finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+            app.state.hosts.loop = None
             await service.close()
 
     app = FastAPI(title="意图协作", lifespan=lifespan)

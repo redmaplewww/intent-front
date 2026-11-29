@@ -69,6 +69,7 @@ class IntentFrontService:
         self.workers = set()
         self.locks = {}
         self.subscribers = {}
+        self.host_activity = None
 
     def save(self, s):
         atomic_json(self.directory / (s.session_id + ".json"), s.model_dump())
@@ -76,6 +77,8 @@ class IntentFrontService:
     def event(self, s, kind, **data):
         s.events.append(FrontEvent(seq=len(s.events) + 1, kind=kind, data=data))
         self.save(s)
+        if self.host_activity:
+            self.host_activity(s, kind)
         for queue in self.subscribers.get(s.session_id, ()):
             if queue.empty():
                 queue.put_nowait(None)
@@ -498,7 +501,7 @@ class IntentFrontService:
 
     async def stop(self, s, run_id=None):
         self.cancel_learning(s, stop=True)
-        self.save(s)
+        self.event(s, "turn.stopped")
         async with self.locks.setdefault(s.session_id, asyncio.Lock()):
             run = next(
                 (

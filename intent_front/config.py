@@ -1,14 +1,26 @@
 import json
 import os
+import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from .models import StrictModel
 from .scope import atomic_json
 
 
 class AppSettings(StrictModel):
+    project_roots: list[str] = Field(default_factory=list)
+
+    @field_validator("project_roots", mode="before")
+    @classmethod
+    def parse_roots(cls, value):
+        if isinstance(value, str):
+            if value.lstrip().startswith("["):
+                return json.loads(value)
+            return [part.strip() for part in re.split(r"[;,\n]", value) if part.strip()]
+        return value
+
     llm_provider: Literal["openai_compat", "twin_vault", "demo"] = "openai_compat"
     llm_base_url: str = "https://api.openai.com/v1"
     llm_api_key: SecretStr = SecretStr("")

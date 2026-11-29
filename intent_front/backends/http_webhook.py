@@ -1,6 +1,7 @@
 import asyncio
 import json
 import httpx
+from ..llm import async_client
 
 from .base import ManagedAdapter
 
@@ -27,7 +28,7 @@ class WebhookAdapter(ManagedAdapter):
 
     async def execute(self, job):
         job.emit("progress", summary="正在提交远程简报")
-        async with httpx.AsyncClient(timeout=self.settings.backend_timeout) as client:
+        async with async_client(timeout=self.settings.backend_timeout) as client:
             async with client.stream("POST", self.settings.backend_webhook_url, headers=self.headers(job),
                                      json=job.brief.model_dump()) as response:
                 response.raise_for_status()
@@ -60,7 +61,7 @@ class WebhookAdapter(ManagedAdapter):
         stopped = await super().interrupt(run)
         if stopped and self.settings.backend_interrupt_url:
             try:
-                async with httpx.AsyncClient(timeout=3) as client:
+                async with async_client(timeout=3) as client:
                     await client.post(self.settings.backend_interrupt_url, headers=self.headers(job),
                                       json=run.model_dump())
             except httpx.RequestError:

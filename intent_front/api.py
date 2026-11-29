@@ -1,6 +1,9 @@
 """Local authenticated HTTP/SSE interface."""
 
 import asyncio
+import json
+from typing import Literal
+from .host_sessions import HostSessionRegistry
 from secrets import compare_digest
 from urllib.parse import urlsplit
 from typing import Annotated
@@ -24,7 +27,21 @@ class BindBody(StrictModel):
     new_session: bool = False
 
 
+class FocusBody(StrictModel):
+    host_app: Literal["antigravity","codex","claude_code","zcode","vscode","terminal","browser","unknown"] = "unknown"
+    host_session_id: str | None = None
+    workspace_path: str | None = None
+    session_title: str = ""
+    window_title: str = ""
+    process_name: str = ""
+    target_title: str = ""
+    target_hwnd: int | None = Field(default=None, gt=0)
+    source: Literal["heartbeat","watcher","window"] = "heartbeat"
+
+
 class InjectBody(StrictModel):
+    binding_key: str | None = None
+    session_id: str | None = None
     text: str = Field(min_length=1, max_length=512 * 1024)
 
 
@@ -101,6 +118,55 @@ def install(app, service, store, token=None):
     async def session(sid: str):
         return require(service.session, sid)
 
+    hosts = HostSessionRegistry(store.path.parent, service, store)
+    service.host_activity = hosts.activity
+    app.state.hosts = hosts
+
+    @router.get("/host/sessions")
+    async def host_sessions():
+        return hosts.sessions()
+
+    @router.post("/host/focus")
+    async def focus(body: FocusBody):
+        try:
+            return hosts.report_focus(**body.model_dump())
+        except (OSError, ValueError):
+            raise HTTPException(422, "无法识别唯一的项目会话") from None
+
+    @router.post("/host/sessions/{key:path}/spawn")
+    async def spawn(key: str):
+        try:
+            return hosts.spawn_parallel(service, key)
+        except KeyError:
+            raise HTTPException(404, "未找到宿主会话") from None
+
+    @router.post("/host/sessions/{key:path}/detach")
+    async def detach(key: str):
+        try:
+            hosts.detach(key)
+        except KeyError:
+            raise HTTPException(404, "未找到宿主会话") from None
+        return {"ok": True}
+
+    @router.get("/host/events")
+    async def host_events():
+        async def stream():
+            queue = asyncio.Queue(maxsize=128)
+            hosts.pool_subscribers.add(queue)
+            try:
+                event, data = "host.sessions", hosts.sessions()
+                while True:
+                    yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+                    while True:
+                        try:
+                            event, data = await asyncio.wait_for(queue.get(), 10)
+                            break
+                        except asyncio.TimeoutError:
+                            yield ": heartbeat\n\n"
+            finally:
+                hosts.pool_subscribers.discard(queue)
+        return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control":"no-cache"})
+
     workspaces = Workspaces(store.path.parent)
 
     @router.get("/workspaces")
@@ -124,7 +190,18 @@ def install(app, service, store, token=None):
         window_token = getattr(app.state, "desktop_window_token", None)
         if window_token and not compare_digest(window_token, request.headers.get("X-Sidecar-Window", "")):
             callback = None
-        pasted = callback and await asyncio.to_thread(callback, body.text)
+        if body.binding_key is not None or body.session_id is not None:
+            target = hosts.target(body.binding_key, body.session_id)
+            anchored = getattr(app.state, "desktop_anchor_inject", None)
+            if callback and target and anchored:
+                pasted = await asyncio.to_thread(anchored, body.text, *target,
+                    lambda: hosts.target(body.binding_key, body.session_id) == target)
+            else:
+                pasted = callback and target and await asyncio.to_thread(callback, body.text, *target)
+            if not pasted:
+                return {"ok":True, "mode":"clipboard_fallback", "reason":"目标窗口锚点、标题或焦点未通过核验" if callback else "浏览器复制模式"}
+        else:
+            pasted = callback and await asyncio.to_thread(callback, body.text)
         return {"ok": True, "mode": "pasted" if pasted else "clipboard_fallback"}
 
     @router.get("/sessions/{sid}/artifacts/{version}/preview")

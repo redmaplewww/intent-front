@@ -9,6 +9,14 @@ from .models import Document
 from .scope import atomic_json
 
 
+class RuleFiles(dict):
+    """Preserve the filename -> text API while reporting the byte budget."""
+
+    def __init__(self):
+        super().__init__()
+        self.truncation = {"truncated": False, "omitted_files": [], "omitted_bytes": 0}
+
+
 def scan_rule_files(root: Path):
     root = root.resolve(strict=True)
     candidates = [root / name for name in ("AGENTS.md", "CLAUDE.md", "README.md", ".cursorrules")]
@@ -16,18 +24,39 @@ def scan_rule_files(root: Path):
         if folder.resolve().is_relative_to(root) and folder.is_dir():
             candidates.extend(sorted(folder.glob("*.md")))
     remaining = 64 * 1024
-    result = {}
+    result = RuleFiles()
     for path in candidates:
-        if not remaining:
-            break
         resolved = path.resolve()
         if not resolved.is_relative_to(root) or not resolved.is_file() or path.is_symlink():
             continue
+        name = path.relative_to(root).as_posix()
         with resolved.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
             data = handle.read(remaining)
+        if remaining:
+            result[name] = data.decode("utf-8-sig", errors="replace")
         remaining -= len(data)
-        result[path.relative_to(root).as_posix()] = data.decode("utf-8-sig", errors="replace")
+        if size > len(data):
+            result.truncation["truncated"] = True
+            result.truncation["omitted_files"].append(name)
+            result.truncation["omitted_bytes"] += size - len(data)
     return result
+
+
+def refresh_rules(service, session, rules):
+    # Stable IDs distinguish auto-mounted rules from manual attachments of the same name.
+    kept = [d for d in session.docs if not d.doc_id.startswith("rule-")]
+    for name, text in rules.items():
+        identifier = hashlib.sha256(name.encode()).hexdigest()[:24]
+        kept.append(Document(doc_id="rule-" + identifier, title=name, text=text))
+    warning = getattr(rules, "truncation", {})
+    if warning.get("truncated"):
+        names = "、".join(warning["omitted_files"])
+        kept.append(Document(doc_id="rule-truncation", title="规则读取不完整",
+                             text=f"规则文件超出 64 KiB 读取上限，{names} 共省略 {warning['omitted_bytes']} 字节。"))
+    if kept != session.docs:
+        session.docs = kept
+        service.event(session, "workspace.rules", rule_files=list(rules), **warning)
 
 
 class Workspaces:
@@ -55,18 +84,11 @@ class Workspaces:
                 pass
         restored = session is not None
         session = session or service.create(title=root.name)
-        # Stable IDs distinguish auto-mounted rules from manual attachments of the same name.
-        kept = [d for d in session.docs if not d.doc_id.startswith("rule-")]
-        for name, text in rules.items():
-            identifier = hashlib.sha256(name.encode()).hexdigest()[:24]
-            kept.append(Document(doc_id="rule-" + identifier, title=name, text=text))
-        if kept != session.docs:
-            session.docs = kept
-            service.event(session, "workspace.rules", rule_files=list(rules))
+        refresh_rules(service, session, rules)
         record = dict(workspace_id=key, path=str(root), name=root.name or root.anchor,
-                      last_session_id=session.session_id, rule_files=list(rules), updated_at=time.time())
+                      last_session_id=session.session_id, rule_files=list(rules), **rules.truncation, updated_at=time.time())
         atomic_json(self.path, [record, *(w for w in entries if w["workspace_id"] != key)])
-        return dict(workspace=record, session_id=session.session_id, restored=restored, rule_files=list(rules))
+        return dict(workspace=record, session_id=session.session_id, restored=restored, rule_files=list(rules), **rules.truncation)
 
 
 def export_brief(s):

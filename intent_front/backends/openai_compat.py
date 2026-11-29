@@ -1,6 +1,6 @@
 import json
 import re
-import httpx
+from ..llm import async_client, completion_url
 
 from .base import ManagedAdapter
 from ..scope import atomic_json
@@ -8,14 +8,13 @@ from ..scope import atomic_json
 
 class OpenAIAdapter(ManagedAdapter):
     async def execute(self, job):
-        from ..llm import completion_url
         history_file = job.directory / ".agent-history.json"
         messages = json.loads(history_file.read_bytes()) if history_file.exists() else [
             {"role": "system", "content": "按简报直接返回完整成品正文。交付 HTML 时返回单文件 HTML。"}]
         messages.append({"role": "user", "content": job.brief.model_dump_json()})
         job.emit("progress", summary="已准备简报及修订历史")
         key = self.settings.backend_api_key.get_secret_value()
-        async with httpx.AsyncClient() as client:
+        async with async_client() as client:
             response = await client.post(completion_url(self.settings.backend_base_url),
                 headers={"Authorization": "Bearer " + key} if key else {},
                 json={"model": self.settings.backend_model, "messages": messages},

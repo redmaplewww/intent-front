@@ -5,7 +5,8 @@
 <button id="capsule" class="aux">意图副驾 · <span>待命</span></button>
 <main>
   <header class="side-head aux"><div><strong>意图副驾</strong><small id="project-name">未绑定项目</small></div>
-    <nav><button id="bind-project">绑定目录</button><button id="new-task">+ 新任务</button><button id="side-settings">配置</button><button id="collapse" hidden>收起 (Alt+I)</button><button id="quit" hidden>退出</button></nav>
+    <nav><button id="pin" aria-pressed="false">自动跟随</button><button id="new-task">+ 新任务</button><button id="side-settings">配置</button><button id="collapse" hidden>收起 (Alt+I)</button><button id="quit" hidden>退出</button></nav>
+    <nav id="host-pool" aria-label="并行活跃任务"></nav>
   </header>
   <output id="compact-status" class="aux"></output>
   <header class="mast">
@@ -35,13 +36,12 @@
     </div>
   </div>
   <section id="side-brief" class="aux card"><h2>交接简报</h2><pre></pre></section>
-  <button id="inject" class="aux">一键注入当前软件</button>
+  <button id="inject" class="aux">注入当前会话并抽离</button>
   <nav id="side-tabs" class="aux" aria-label="副驾视图">
     <button data-tab="chat">对话</button><button data-tab="ledger">账本 <small></small></button>
     <button data-tab="brief">简报 <small></small></button><button data-tab="artifact">产物</button>
   </nav>
 </main>
-<dialog id="bind-dialog"><form method="dialog"><label>项目目录<input required placeholder="输入本机项目目录"></label><button value="bind">绑定</button><button value="cancel" formnovalidate>取消</button></form></dialog>
 <dialog id="manual-copy"><h2>复制交接简报</h2><textarea readonly aria-label="待复制简报"></textarea><form method="dialog"><button>关闭</button></form></dialog>
 <dialog id="rules" aria-labelledby="rules-heading"><header><h2 id="rules-heading">资料与规则档案</h2><form method="dialog"><button>关闭</button></form></header>
   <section id="scope-choice"><h3>新会话的工作范围</h3></section><section id="scope-details"></section>
@@ -50,7 +50,7 @@
 <output id="notice" aria-live="polite"></output>
 <dialog id="login"><form id="login-form"><label>访问令牌<input id="token" type="password" required></label><button>进入工作台</button></form></dialog>
 <dialog id="settings"><header><h2>工作台配置</h2><button type="button" id="close-settings">关闭</button></header>
-<form id="settings-form"><fieldset><legend>前端意图模型</legend>
+<form id="settings-form"><label>项目自动发现父目录（每行一个路径）<textarea name="project_roots" rows="3"></textarea></label><fieldset><legend>前端意图模型</legend>
 <label>Provider<select name="llm_provider"><option>openai_compat</option><option>twin_vault</option><option>demo</option></select></label>
 <label data-providers="openai_compat">Base URL<input name="llm_base_url"></label>
 <label data-providers="openai_compat">API Key<input name="llm_api_key" type="password" autocomplete="off"></label>

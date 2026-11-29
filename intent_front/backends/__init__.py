@@ -2,6 +2,7 @@
 from importlib.util import find_spec
 from urllib.parse import urlsplit
 import httpx
+from ..llm import async_client
 from .base import resolve_executable
 from .codex import CodexBackendAdapter
 from .claude_code import ClaudeAdapter
@@ -35,7 +36,7 @@ async def probe_backend(settings):
         return {"ok": False, "detail": "需要 HTTP(S) 服务地址"}
     secret = (settings.backend_token if webhook else settings.backend_api_key).get_secret_value()
     try:
-        async with httpx.AsyncClient(timeout=8) as client:
+        async with async_client(timeout=8) as client:
             response = await client.request("OPTIONS" if webhook else "GET", url,
                 headers={"Authorization": "Bearer " + secret} if secret else {})
         return {"ok": response.is_success or (webhook and response.status_code == 405),

@@ -142,7 +142,7 @@ async function mount({ signal, notify }) {
   }), candidate, confirm);
   $("#rules").append(materials, extraction);
   let selectedVersion = "", latestSnapshot;
-  const sidecar = compact ? setupSidecar({request, connect, session: () => sid, notify}) : null;
+  const sidecar = compact ? setupSidecar({request, connect, session: () => sid, notify, input, log, token: () => accessToken, signal}) : null;
   function fill(text) {
     sidecar?.tab("chat");
     input.value = text;
@@ -308,16 +308,18 @@ async function mount({ signal, notify }) {
     if (artifact?.artifact_ref) preview.append(make("small", artifact.artifact_ref));
 
   }
-  async function connect(id) {
+  async function connect(id, allowed = () => true) {
     const generation = ++epoch;
-    stream?.abort();
     const local = new AbortController();
-    stream = local;
     const sessionPath = "/sessions/" + id;
     const initial = await request(sessionPath);
     if (generation !== epoch || signal.aborted) return;
-    const list = await request("/sessions");
+    const list = compact ? [] : await request("/sessions");
     if (generation !== epoch || signal.aborted) return;
+    if (!allowed()) return;
+    stream?.abort();
+    stream = local;
+    if (sid && sid !== id) sidecar?.save(sid);
     sessions.replaceChildren(...list.map((s, i) => new Option(s.title === "新会话" ? "新会话 " + (list.length - i) : s.title, s.session_id)));
     sessions.value = id;
     selectedVersion = "";
@@ -331,6 +333,8 @@ async function mount({ signal, notify }) {
     sid = id;
     sessionStorage.setItem(savedSession, sid);
     render(initial);
+    sidecar?.load(id);
+    refreshSending();
     let cursor = initial.events.at(-1)?.seq || 0;
     async function listen() {
       while (!local.signal.aborted && !signal.aborted) {
@@ -350,7 +354,7 @@ async function mount({ signal, notify }) {
             buffer = frames.pop();
             if (frames.some((frame) => frame.startsWith("id: ") && Number(frame.split("\n", 1)[0].slice(4)) > cursor)) {
               const snapshot = await request(sessionPath);
-              if (generation !== epoch || signal.aborted) return;
+              if (stream !== local || signal.aborted) return;
               render(snapshot);
               cursor = snapshot.events.at(-1)?.seq || cursor;
             }
@@ -379,32 +383,41 @@ async function mount({ signal, notify }) {
     }
     await connect((await request("/sessions", "POST", {})).session_id);
   })();
-  void ready.catch(error);
-  let failedReceipt = null;
-  let pending = 0;
+  void ready.then(() => sidecar?.listen()).catch(error);
+  const receipts = new Map();
+  const pendingBySession = new Map();
+  function refreshSending() {
+    sending.textContent = pendingBySession.get(sid) ? "正在发送…" : "";
+  }
   composer.onsubmit = async (event) => {
     event.preventDefault();
     const text = input.value.trim();
     if (!text) return;
     input.value = "";
     let target = sid;
-    const clientId = failedReceipt?.session === target && failedReceipt.text === text ? failedReceipt.id : crypto.randomUUID();
-    failedReceipt = null;
-    pending++;
-    sending.textContent = "正在发送…";
+    const failedReceipt = receipts.get(target);
+    const clientId = failedReceipt?.text === text ? failedReceipt.id : crypto.randomUUID();
+    receipts.delete(target);
+    const origin = target;
+    sidecar?.sending(origin,1);
+    pendingBySession.set(origin,(pendingBySession.get(origin) || 0) + 1);
+    refreshSending();
     input.focus();
     try {
       await ready;
       target ||= sid;
       await request("/sessions/" + target + "/messages", "POST", { client_msg_id: clientId, text });
     } catch (err) {
+      receipts.set(target,{text,id:clientId});
+      if (target !== sid) sidecar?.recoverDraft(target,text);
       if (!input.value && target === sid) {
         input.value = text;
-        failedReceipt = { session: target, text, id: clientId };
       }
       error(err);
     } finally {
-      if (--pending === 0) sending.textContent = "";
+      sidecar?.sending(origin,-1);
+      pendingBySession.set(origin,pendingBySession.get(origin)-1);
+      refreshSending();
     }
   };
 }
@@ -462,6 +475,7 @@ function display(value) {
 function populate() {
   for (const input of form.elements) {
     if (!(input.name in config)) continue;
+    if (input.name === 'project_roots') { input.value = config.project_roots.join('\n'); continue; }
     input.value = input.name === 'backend_command' ? JSON.stringify(config[input.name]) : config[input.name];
   }
   for (const [key, flag] of [['llm_api_key','has_api_key'],['backend_api_key','backend_has_api_key'],['backend_token','backend_has_token']]) {
@@ -484,6 +498,7 @@ form.onsubmit = async event => {
   const action = event.submitter?.value;
   try {
     const values = Object.fromEntries(new FormData(form));
+    values.project_roots = values.project_roots.split(/\r?\n/).map(path=>path.trim()).filter(Boolean);
     values.backend_command = JSON.parse(values.backend_command || '[]');
     display(await settingsRequest('', 'PUT', values));
     populate();
