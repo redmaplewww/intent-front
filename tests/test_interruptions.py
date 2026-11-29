@@ -85,3 +85,91 @@ def test_credential_bridge_auto_fallback(tmp_path, monkeypatch):
         finally:
             await model.close()
     asyncio.run(scenario())
+
+
+
+def test_transient_request_error_is_retryable(tmp_path):
+    import json
+    import httpx
+    from intent_front.config import SettingsStore
+    from intent_front.llm import FrontModel, ModelError
+    from intent_front.lrv_loop import call_llm_with_retry
+    from intent_front.models import LRVStepOutput
+
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ConnectError("transient drop", request=request)
+        payload = {
+            "thought_summary": "recovered",
+            "ledger_patch": {},
+            "feynman_restate": "已自动重试恢复",
+            "next_action": "reply_human_only",
+            "backend_impact": "none",
+        }
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(payload)}}]})
+
+    async def scenario():
+        store = SettingsStore(tmp_path)
+        store.update({"llm_provider": "openai_compat", "llm_base_url": "https://example.test/v1", "llm_api_key": "k"})
+        model = FrontModel(store, transport=httpx.MockTransport(handler))
+        try:
+            step = await call_llm_with_retry(model, "lrv_step", {"trigger": {"text": "hi"}}, LRVStepOutput)
+            assert step.feynman_restate == "已自动重试恢复"
+            assert calls == 2
+        finally:
+            await model.close()
+
+    asyncio.run(scenario())
+
+
+def test_failed_merged_batch_isolation_and_retry(tmp_path):
+    from intent_front.lrv_loop import IntentFrontService, ModelError
+    from intent_front.backends.mock import MockBackendAdapter
+    from intent_front.config import SettingsStore
+
+    seen_batches = []
+    fail_triggers = {"m2b"}
+
+    class FakeLLM:
+        async def infer(self, stage, context, schema):
+            trigger = context["trigger"]["text"]
+            seen_batches.append([m["text"] for m in context["pending_user_messages"]])
+            if trigger == "m2a":
+                await asyncio.sleep(0.4)
+            if trigger in fail_triggers:
+                raise ModelError("boom", retryable=False)
+            return {
+                "thought_summary": "ok",
+                "ledger_patch": {},
+                "feynman_restate": "ok:" + "+".join(seen_batches[-1]),
+                "next_action": "reply_human_only",
+                "backend_impact": "none",
+            }
+
+    async def scenario():
+        store = SettingsStore(tmp_path)
+        service = IntentFrontService(tmp_path, FakeLLM(), MockBackendAdapter(store.get(), tmp_path))
+        s = service.create(title="batch-test")
+        m2a = service.receive(s, "m2a", "c-2a")
+        await asyncio.sleep(0.05)
+        m2b = service.receive(s, "m2b", "c-2b")
+        await asyncio.gather(*list(service.workers), return_exceptions=True)
+        assert m2b.status == "failed"
+        assert m2a.status == "failed" and m2a.error.startswith("与下条合并失败：")
+        # A later unrelated turn m4 must NOT silently mark old failed m2a as replied!
+        m4 = service.receive(s, "m4", "c-4")
+        await asyncio.gather(*list(service.workers), return_exceptions=True)
+        assert m4.status == "replied"
+        assert m2a.status == "failed" and m2b.status == "failed"
+        # Retrying m2b restores its merged sibling m2a and replies to BOTH together!
+        fail_triggers.clear()
+        service.retry(s, m2b.msg_id)
+        await asyncio.gather(*list(service.workers), return_exceptions=True)
+        assert m2a.status == "replied" and m2b.status == "replied"
+        assert seen_batches[-1] == ["m2a", "m2b"]
+
+    asyncio.run(scenario())

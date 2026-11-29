@@ -112,7 +112,9 @@ def inference_worker():
                 result = {"content": choice["message"]["content"]}
     except httpx.TimeoutException:
         result = {"error": "模型请求超时", "retryable": True}
-    except (ValueError, TypeError, KeyError, IndexError, httpx.RequestError):
+    except httpx.RequestError as exc:
+        result = {"error": f"模型网络请求异常（{type(exc).__name__}）", "retryable": True}
+    except (ValueError, TypeError, KeyError, IndexError):
         result = {"error": "模型端点或响应不可用", "retryable": False}
     sys.stdout.buffer.write(b"INTENT_RESPONSE " + json.dumps(result).encode() + b"\n")
 
@@ -183,9 +185,14 @@ class FrontModel:
                 if "error" in result:
                     raise ModelError(result["error"], result["retryable"])
                 return result["content"]
-        response = await self.client.post(completion_url(settings.llm_base_url), json=request,
-                                          headers={"Authorization": "Bearer " + key} if key else {},
-                                          timeout=settings.llm_timeout)
+        try:
+            response = await self.client.post(completion_url(settings.llm_base_url), json=request,
+                                              headers={"Authorization": "Bearer " + key} if key else {},
+                                              timeout=settings.llm_timeout)
+        except httpx.TimeoutException:
+            raise ModelError("模型请求超时", retryable=True) from None
+        except httpx.RequestError as exc:
+            raise ModelError(f"模型网络请求异常（{type(exc).__name__}）", retryable=True) from None
         if response.is_error:
             raise ModelError(f"模型服务 HTTP {response.status_code}", response.status_code in (429, 502, 503, 504))
         return response.json()["choices"][0]["message"]["content"]

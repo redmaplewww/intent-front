@@ -29,6 +29,7 @@ async def call_llm_with_retry(llm, stage, context, schema, validate=None):
             TimeoutError,
             asyncio.TimeoutError,
             httpx.TimeoutException,
+            httpx.RequestError,
             json.JSONDecodeError,
             ValueError,
             httpx.HTTPStatusError,
@@ -44,6 +45,18 @@ async def call_llm_with_retry(llm, stage, context, schema, validate=None):
                 raise ModelError(
                     f"{stage} 未成功（{str(exc) if isinstance(exc, ModelError) else type(exc).__name__}），可重试。"
                 ) from None
+            if isinstance(
+                exc,
+                (
+                    TimeoutError,
+                    asyncio.TimeoutError,
+                    httpx.TimeoutException,
+                    httpx.RequestError,
+                    httpx.HTTPStatusError,
+                    ModelError,
+                ),
+            ):
+                await asyncio.sleep(1.0)
             hint = "请修正格式、字段类型和长度，返回完整有效的 JSON。"
             if isinstance(exc, ValidationError):
                 hint += " ".join(f"{e['loc']} {e['msg']}" for e in exc.errors()[:4])
@@ -151,10 +164,32 @@ class IntentFrontService:
         self.start(s, msg)
         return msg
 
+    _MERGED_FAIL_PREFIX = "与下条合并失败："
+
+    def _pending_batch(self, s, msg):
+        idx = next((i for i, m in enumerate(s.messages) if m is msg), None)
+        if idx is None:
+            return [msg]
+        batch = []
+        for m in reversed(s.messages[:idx]):
+            if m.role == "user" and m.status == "merged":
+                batch.append(m)
+            else:
+                break
+        batch.reverse()
+        batch.append(msg)
+        return batch
+
     def retry(self, s, msg_id):
-        msg = next((m for m in s.messages if m.msg_id == msg_id), None)
+        idx = next((i for i, m in enumerate(s.messages) if m.msg_id == msg_id), None)
+        msg = s.messages[idx] if idx is not None else None
         if not msg or msg.status != "failed":
             raise ValueError("仅可重试失败的输入")
+        for m in reversed(s.messages[:idx]):
+            if m.role == "user" and m.status == "failed" and m.error.startswith(self._MERGED_FAIL_PREFIX):
+                m.status, m.error = "merged", ""
+            else:
+                break
         msg.status, msg.error = "received", ""
         self.start(s, msg)
         return msg
@@ -184,8 +219,7 @@ class IntentFrontService:
         return {
             **extra,
             "trigger": msg.model_dump(),
-            "pending_user_messages": [m.model_dump() for m in s.messages if m.role == "user"
-                                      and m.status in {"merged", "received"}],
+            "pending_user_messages": [m.model_dump() for m in self._pending_batch(s, msg) if m.role == "user"],
             "messages": [m.model_dump() for m in messages],
             "scope": s.scope.model_dump() if s.scope else None,
             "ledger": s.ledger.model_dump(),
@@ -221,6 +255,10 @@ class IntentFrontService:
                 if isinstance(exc, ModelError)
                 else f"本轮处理失败（{type(exc).__name__}），可重试。"
             )
+            for pending in self._pending_batch(s, msg):
+                if pending is not msg and pending.status == "merged":
+                    pending.status = "failed"
+                    pending.error = self._MERGED_FAIL_PREFIX + msg.error
             self.event(s, "turn.failed", msg_id=msg.msg_id, error=msg.error)
             return "failed"
 
@@ -375,10 +413,8 @@ class IntentFrontService:
             elif step.backend_impact == "supersede" and active:
                 brief.supersedes_version = active.intent_version
         s.ledger = ledger
-        for pending in s.messages:
-            if pending.status == "merged":
-                pending.status = "replied"
-        msg.status = "replied"
+        for pending in self._pending_batch(s, msg):
+            pending.status = "replied"
         reply = Message(
             msg_id=new_id(),
             role="assistant",

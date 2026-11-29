@@ -25,7 +25,7 @@ class AppSettings(StrictModel):
     llm_base_url: str = "https://api.openai.com/v1"
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = "deepseek-v4.1-flash"
-    llm_timeout: float = Field(default=90, gt=0, le=1800)
+    llm_timeout: float = Field(default=120, gt=0, le=1800)
     backend_adapter: Literal["codex", "claude_code", "openai_compat_agent", "http_webhook", "cli_command", "mock"] = "mock"
     llm_vault_cli: str = ""
     llm_vault_entry: str = ""
