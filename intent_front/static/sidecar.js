@@ -71,16 +71,36 @@ export function setupSidecar({request, connect, session, notify, input, log, tok
     $("#project-name").title = selected?.workspace_path || "";
     $("#pin").textContent = locked() ? "已锁定当前任务" : "自动跟随";
     $("#pin").setAttribute("aria-pressed", String(locked()));
-    const rows = [...pool.values()].sort((a,b)=>b.last_active_at-a.last_active_at);
-    const pills = rows.slice(0,5);
-    if (selected && !pills.includes(selected)) pills.splice(4,1,selected);
-    $("#host-pool").replaceChildren(...pills.map(ref => {
+    function priority(r) {
+      return [r === selected, r.session_id === foreground,
+        r.lrv_busy || ["running","waiting_decision"].includes(r.backend_status),
+        r.has_messages, r.host_app !== "unknown", r.last_active_at];
+    }
+    const rows = [...pool.values()].sort((a,b) => {
+      const left = priority(a), right = priority(b);
+      for (let i=0; i<left.length; i++) if (left[i] !== right[i]) return right[i] - left[i];
+      return 0;
+    });
+    function label(ref) {
+      const status = local(ref.session_id).unread ? "有新回复" : ref.lrv_busy ? "思考中" :
+          ({running:"执行中",waiting_decision:"等待决定"})[ref.backend_status];
+      return [ref.session_title || ref.project_name, ref.host_app !== "unknown" && ref.host_app, status]
+          .filter(Boolean).join(" · ");
+    }
+    const more = $("#host-more"), rest = rows.slice(3);
+    const options = rest.map(ref => [label(ref), ref.session_id]);
+    const signature = JSON.stringify(options);
+    if (more.dataset.options !== signature) {
+      more.replaceChildren(new Option(`更多 (${rest.length})`, ""), ...options.map(([text,id]) => new Option(text,id)));
+      more.dataset.options = signature;
+      more.hidden = !rest.length;
+    }
+    more.onchange = safe(() => select(more.value,true));
+    $("#host-pills").replaceChildren(...rows.slice(0,3).map(ref => {
       const button = document.createElement("button");
       const state = local(ref.session_id);
-      const status = state.unread ? "有新回复" : ref.lrv_busy ? "思考中" :
-          ({running:"执行中",waiting_decision:"等待决定",failed:"执行失败"})[ref.backend_status] || "空闲";
-      button.textContent = (ref.session_title || ref.project_name) + " · " + ref.host_app + " · " + status;
-      button.title = ref.workspace_path + " " + ref.session_title;
+      button.textContent = label(ref);
+      button.title = [ref.workspace_path,ref.session_title].filter(Boolean).join(" ").trim();
       button.dataset.unread = String(state.unread);
       button.dataset.status = ref.lrv_busy ? "thinking" : ref.backend_status;
       button.setAttribute("aria-pressed",String(ref.session_id === session()));

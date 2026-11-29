@@ -46,13 +46,18 @@ async def probe_backend(settings):
 
 
 class AdapterRouter:
-    def __init__(self, store, root):
+    def __init__(self, store, root, registry=None):
+        self.registry = registry
         self.store, self.root = store, root
         self.owners = {}
 
     async def submit(self, brief):
-        adapter = create_adapter(self.store.get(), self.root)
-        run = await adapter.submit(brief)
+        settings = self.store.get()
+        adapter = create_adapter(settings, self.root)
+        target = {}
+        if self.registry and settings.backend_reuse_host_session and settings.backend_adapter in {"codex", "claude_code"}:
+            target = self.registry.execution_target(brief.session_id, settings.backend_adapter)
+        run = await adapter.submit(brief, **target)
         self.owners[run.run_id] = adapter
         return run
 

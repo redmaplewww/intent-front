@@ -6,7 +6,7 @@
 <main>
   <header class="side-head aux"><div><strong>意图副驾</strong><small id="project-name">未绑定项目</small></div>
     <nav><button id="pin" aria-pressed="false">自动跟随</button><button id="new-task">+ 新任务</button><button id="side-settings">配置</button><button id="collapse" hidden>收起 (Alt+I)</button><button id="quit" hidden>退出</button></nav>
-    <nav id="host-pool" aria-label="并行活跃任务"></nav>
+    <nav id="host-pool" aria-label="并行活跃任务"><span id="host-pills"></span><select id="host-more" aria-label="更多会话" hidden></select></nav>
   </header>
   <output id="compact-status" class="aux"></output>
   <header class="mast">
@@ -54,12 +54,15 @@
 <label>Provider<select name="llm_provider"><option>openai_compat</option><option>twin_vault</option><option>demo</option></select></label>
 <label data-providers="openai_compat">Base URL<input name="llm_base_url"></label>
 <label data-providers="openai_compat">API Key<input name="llm_api_key" type="password" autocomplete="off"></label>
+<label data-providers="twin_vault">凭据桥脚本路径<input name="llm_vault_cli"></label>
+<label data-providers="twin_vault">凭据条目名<input name="llm_vault_entry"></label>
 <label data-providers="openai_compat twin_vault">Model<input name="llm_model"></label>
 <label>超时（秒）<input type="number" name="llm_timeout" min="1"></label>
-<button value="llm">测试模型连通性</button></fieldset>
+<button type="button" value="llm">测试模型连通性</button></fieldset>
 <fieldset><legend>后端执行 Agent</legend>
 <label>适配器<select name="backend_adapter"><option>codex</option><option>claude_code</option><option>openai_compat_agent</option><option>http_webhook</option><option>cli_command</option><option>mock</option></select></label>
-<label data-adapters="codex claude_code openai_compat_agent">Model<input name="backend_model"></label>
+<label data-adapters="codex claude_code openai_compat_agent">Model<input name="backend_model" placeholder="留空使用默认模型"></label>
+<label data-adapters="codex claude_code"><input type="checkbox" name="backend_reuse_host_session">派工时自动接入目标项目目录与原会话</label>
 <label data-adapters="openai_compat_agent">Base URL<input name="backend_base_url"></label>
 <label data-adapters="openai_compat_agent">API Key<input name="backend_api_key" type="password"></label>
 <label data-adapters="codex claude_code cli_command">CLI 路径<input name="backend_cli_path" placeholder="留空使用 PATH"></label>
@@ -68,7 +71,7 @@
 <label data-adapters="http_webhook">中断回调 URL<input name="backend_interrupt_url"></label>
 <label data-adapters="http_webhook">Bearer Token<input type="password" name="backend_token"></label>
 <label>执行超时（秒）<input type="number" name="backend_timeout" min="1"></label>
-<button value="backend">检测 Agent 可用性</button></fieldset>
+<button type="button" value="backend">检测 Agent 可用性</button></fieldset>
 <p>检测时会应用当前配置。密钥留空保留，页面输入的密钥仅在服务进程内保存。</p>
-<output id="settings-status" aria-live="polite"></output><button value="save">保存配置</button>
+<output id="settings-status" aria-live="polite"></output><button type="submit" value="save">保存配置</button>
 </form></dialog></body></html>

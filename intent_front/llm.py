@@ -136,12 +136,14 @@ class FrontModel:
             request["response_format"] = {"type": "json_object"}
         key = settings.llm_api_key.get_secret_value()
         env = environment()
-        vault_path = env.get("INTENT_VAULT_CLI") or env.get("FAMILIAR_TWIN_CLI") or ""
+        vault_path = settings.llm_vault_cli or env.get("INTENT_VAULT_CLI") or env.get("FAMILIAR_TWIN_CLI") or ""
         vault = Path(vault_path) if vault_path else None
         if settings.llm_provider == "twin_vault" or (not key and vault and vault.is_file()):
             if not vault or not vault.is_file():
                 raise ModelError("未配置凭据桥路径，请设置 INTENT_VAULT_CLI。")
-            entry = env.get("INTENT_VAULT_ENTRY", "default-llm")
+            entry = settings.llm_vault_entry or env.get("INTENT_VAULT_ENTRY")
+            if not entry:
+                raise ModelError("请配置凭据条目名。")
             vault_python = env.get("INTENT_VAULT_PYTHON") or (
                 sys.executable if importlib.util.find_spec("pykeepass")
                 else shutil.which("python") or sys.executable

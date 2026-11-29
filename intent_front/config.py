@@ -27,6 +27,9 @@ class AppSettings(StrictModel):
     llm_model: str = "deepseek-v4.1-flash"
     llm_timeout: float = Field(default=90, gt=0, le=1800)
     backend_adapter: Literal["codex", "claude_code", "openai_compat_agent", "http_webhook", "cli_command", "mock"] = "mock"
+    llm_vault_cli: str = ""
+    llm_vault_entry: str = ""
+    backend_reuse_host_session: bool = True
     backend_model: str = ""
     backend_base_url: str = "https://api.openai.com/v1"
     backend_api_key: SecretStr = SecretStr("")
@@ -65,6 +68,8 @@ class SettingsStore:
         env = environment()
         self.defaults = {key: env["INTENT_" + key.upper()] for key in AppSettings.model_fields
                          if env.get("INTENT_" + key.upper())}
+        self.defaults.setdefault("llm_vault_cli", env.get("INTENT_VAULT_CLI") or env.get("FAMILIAR_TWIN_CLI", ""))
+        self.defaults.setdefault("llm_vault_entry", env.get("INTENT_VAULT_ENTRY", ""))
         if "backend_command" in self.defaults:
             self.defaults["backend_command"] = json.loads(self.defaults["backend_command"])
         self.secrets = {}

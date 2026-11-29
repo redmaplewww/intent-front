@@ -45,7 +45,7 @@ class CodexBackendAdapter(ManagedAdapter):
 
     async def execute(self, job):
         from openai_codex import ApprovalMode, AsyncCodex, CodexConfig, Sandbox
-        cwd = str(job.directory.resolve())
+        cwd = str(job.cwd.resolve())
         binary = resolve_executable("codex", self.settings.backend_cli_path)
         config = CodexConfig(cwd=cwd, codex_bin=binary, config_overrides=("mcp_servers={}", "plugins={}"))
         options = dict(cwd=cwd, sandbox=Sandbox.workspace_write, approval_mode=ApprovalMode.deny_all,
@@ -55,10 +55,18 @@ class CodexBackendAdapter(ManagedAdapter):
         binding = job.directory / ".codex-thread.json"
         job.emit("progress", summary="正在连接 Codex")
         async with AsyncCodex(config) as client:
+            thread = None
             if binding.is_file():
                 thread = await client.thread_resume(json.loads(binding.read_bytes()), **options)
                 job.emit("progress", summary="已恢复原 Codex 线程")
-            else:
+            elif job.target_host_session_id:
+                try:
+                    thread = await client.thread_resume(job.target_host_session_id, **options)
+                except Exception:
+                    job.emit("progress", summary="原 Codex 会话不可用，将在任务目录启动新线程")
+                else:
+                    job.emit("progress", summary="已接入原 Codex 会话")
+            if thread is None:
                 thread = await client.thread_start(ephemeral=False, **options)
                 job.emit("progress", summary="已建立持久 Codex 线程")
             prompt = job.brief.model_dump_json()

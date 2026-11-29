@@ -276,13 +276,15 @@ def test_native_thread_reporting_and_watcher(tmp_path):
             "host_app": "codex",
             "workspace_path": str(parent / "ProjectA"),
             "host_session_id": "native-a",
+            "observed_at": 1.0,
         }
     ]
     assert reg.scan_changes() == []
     (parent / "ProjectB" / ".agents").mkdir()
     (parent / "ProjectB" / ".agents" / "LIVE_PULSE.md").write_text("project heartbeat")
     assert reg.scan_changes() == [
-        {"host_app": "unknown", "workspace_path": str(parent / "ProjectB")}
+        {"host_app": "unknown", "workspace_path": str(parent / "ProjectB"),
+         "observed_at": (parent / "ProjectB/.agents/LIVE_PULSE.md").stat().st_mtime}
     ]
     with TestClient(app):
         # Simulate a native listener arriving on a thread other than the FastAPI loop.
@@ -331,7 +333,7 @@ print('INTENT_RESPONSE '+json.dumps({'content':name}))
 
     async def scenario():
         store = SettingsStore(tmp_path)
-        store.update({"llm_provider": "twin_vault"})
+        store.update({"llm_provider": "twin_vault", "llm_vault_entry": "fixture"})
         model = FrontModel(store)
         try:
             replies = await asyncio.gather(
@@ -345,3 +347,33 @@ print('INTENT_RESPONSE '+json.dumps({'content':name}))
             await model.close()
 
     asyncio.run(scenario())
+
+
+def test_watcher_observed_time_and_task_priority(tmp_path):
+    app = create_app(tmp_path / "data")
+    reg = app.state.hosts
+    parent = projects(tmp_path)
+    reg.store.update({"project_roots": [str(parent)]})
+    marker = parent / "ProjectA/.codex/collab_sessions.json"
+    marker.parent.mkdir()
+    marker.write_text(json.dumps({"sec":{"updated_at":1700000000},
+                                 "ms":{"updated_at":1700000000123},
+                                 "iso":{"updated_at":"2023-11-14T22:13:21Z"},
+                                 "invalid":{"updated_at":"unknown"}}))
+    pulse = parent / "ProjectB/.agents/LIVE_PULSE.md"
+    pulse.parent.mkdir()
+    pulse.touch()
+    for row in reg.scan_changes():
+        reg.report_focus(**row, source="watcher")
+    rows = reg.sessions()
+    times = {r["host_session_id"]: r["last_active_at"] for r in rows}
+    assert times == {"sec":1700000000, "ms":1700000000.123, "iso":1700000001,
+                     "invalid":marker.stat().st_mtime, "":pulse.stat().st_mtime}
+    assert rows[-1]["host_app"] == "unknown"
+    sid = rows[-1]["session_id"]
+    from intent_front.models import Message
+    reg.service.session(sid).messages.append(Message(role="user", text="discussion", status="replied", msg_id="sample"))
+    assert reg.sessions()[0]["session_id"] == sid
+    focused = reg.report_focus(host_app="codex", host_session_id="sec")
+    reg.report_focus(host_app="codex", host_session_id="sec", observed_at=1, source="watcher")
+    assert reg.sessions()[0]["last_active_at"] == focused["binding"]["last_active_at"]

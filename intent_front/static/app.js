@@ -182,7 +182,12 @@ async function mount({ signal, notify }) {
       : trigger?.status === "replied" ? "已对齐" : trigger?.status === "failed" ? "理解失败" : "待命";
     setStage("#front-node", frontState, busy ? "active" : trigger?.status === "failed" ? "failed" : "");
     status.textContent = busy ? frontState : "";
-    $("#scope-name").textContent = "规则档案：" + (s.scope?.domain || "尚未关联（自由对话模式）");
+    const names = s.docs.filter(d => d.doc_id.startsWith("rule-") && d.doc_id !== "rule-truncation").map(d => d.title);
+    const scopeName = $("#scope-name");
+    scopeName.title = names.join("、");
+    scopeName.textContent = s.scope ? "规则档案：" + [s.scope.domain,s.scope.role].filter(Boolean).join(" · ") :
+        names.length ? `已自动加载 ${names.length} 份项目规则（${names.slice(0,2).join("、")}${names.length > 2 ? " 等" : ""}）` :
+        "规则档案：尚未关联（自由对话模式）";
     scopeBody.replaceChildren(make("p", s.scope ? s.scope.domain + " · " + s.scope.role : "尚未关联工作范围"));
     if (s.scope) {
       const sc = s.scope;
@@ -475,6 +480,7 @@ function display(value) {
 function populate() {
   for (const input of form.elements) {
     if (!(input.name in config)) continue;
+    if (input.type === 'checkbox') { input.checked = config[input.name]; continue; }
     if (input.name === 'project_roots') { input.value = config.project_roots.join('\n'); continue; }
     input.value = input.name === 'backend_command' ? JSON.stringify(config[input.name]) : config[input.name];
   }
@@ -493,11 +499,14 @@ document.querySelector('#config-button').onclick = async () => {
   } catch (e) { notify(e.message); }
 };
 form.onchange = showFields;
-form.onsubmit = async event => {
-  event.preventDefault();
-  const action = event.submitter?.value;
+const settingsButtons = [...form.querySelectorAll('button')];
+async function applySettings(action) {
+  if (form.getAttribute('aria-busy') === 'true') return;
+  form.setAttribute('aria-busy','true');
+  for (const button of settingsButtons) button.disabled = true;
   try {
     const values = Object.fromEntries(new FormData(form));
+    values.backend_reuse_host_session = form.elements.backend_reuse_host_session.checked;
     values.project_roots = values.project_roots.split(/\r?\n/).map(path=>path.trim()).filter(Boolean);
     values.backend_command = JSON.parse(values.backend_command || '[]');
     display(await settingsRequest('', 'PUT', values));
@@ -506,7 +515,15 @@ form.onsubmit = async event => {
     status.textContent = '正在检测…';
     status.textContent = (await settingsRequest('/test-' + action, 'POST')).detail;
   } catch (e) { status.textContent = e.message; }
-};
+  finally {
+    form.removeAttribute('aria-busy');
+    for (const button of settingsButtons) button.disabled = false;
+  }
+}
+for (const button of settingsButtons.filter(b => b.type === 'button')) {
+  button.onclick = () => applySettings(button.value);
+}
+form.onsubmit = event => { event.preventDefault(); void applySettings('save'); };
 document.querySelector('#close-settings').onclick = () => panel.close();
 let mounted = false;
 async function start() {

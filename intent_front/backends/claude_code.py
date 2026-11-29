@@ -10,6 +10,8 @@ class ClaudeAdapter(CommandAdapter):
         args = [self.settings.backend_cli_path or "claude", "-p", "--output-format", "stream-json", "--verbose"]
         if binding.is_file():
             args += ["--resume", json.loads(binding.read_bytes())]
+        elif job.target_host_session_id:
+            args += ["--resume", job.target_host_session_id]
         if self.settings.backend_model:
             args += ["--model", self.settings.backend_model]
         prompt = job.brief.model_dump_json() + "\n在当前目录写入单文件成品，完成时返回相对路径。"

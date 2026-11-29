@@ -19,6 +19,7 @@ def test_parallel_task_switches_in_browser():
         base = Path(temp) / "projects"
         for name in ["ProjectA", "ProjectB"]:
             (base / name).mkdir(parents=True)
+        (base / "ProjectB" / "AGENTS.md").write_text("project rules")
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         sock.close()
@@ -111,6 +112,33 @@ def test_parallel_task_switches_in_browser():
                 p.locator("#pin").click()
                 expect(p.locator("#project-name")).to_have_text("ProjectB")
                 expect(input).to_have_value("Draft for B")
+                expect(p.locator("#scope-name")).to_contain_text("已自动加载 1 份项目规则（AGENTS.md）")
+                for i in range(4):
+                    api.post("host/focus", json={"host_app":"unknown", "host_session_id":f"old-{i}",
+                            "session_title":f"Archive {i}", "source":"watcher"}).raise_for_status()
+                more = p.get_by_label("更多会话")
+                expect(more.locator("option").first).to_have_text("更多 (3)")
+                expect(p.locator("#host-pool button")).to_have_count(3)
+                expect(p.locator("#host-pool button").first).to_contain_text("ProjectB")
+                expect(p.locator("#host-pool")).not_to_contain_text("unknown")
+                expect(p.locator("#host-pool")).not_to_contain_text("空闲")
+                assert p.locator("#host-pool").evaluate("el => el.scrollWidth <= el.clientWidth")
+                label = more.locator("option").last.inner_text()
+                more.select_option(label=label)
+                expect(p.locator("#host-pool button").first).to_have_text(label)
+                requests = []
+                p.on("request", lambda r: requests.append((r.method,r.url)) if "/settings" in r.url else None)
+                p.locator("#side-settings").click()
+                p.locator("[name=llm_provider]").select_option("twin_vault")
+                expect(p.locator("[name=llm_vault_cli]")).to_be_visible()
+                expect(p.locator("[name=llm_vault_entry]")).to_be_visible()
+                p.locator("[name=llm_provider]").select_option("demo")
+                for action in ("llm", "backend"):
+                    requests.clear()
+                    with p.expect_response(lambda r: r.url.endswith("/settings/test-" + action)):
+                        p.locator(f"#settings-form button[value={action}]").click()
+                    assert requests == [("PUT",url+"/v1/intent-front/settings"),
+                                        ("POST",url+"/v1/intent-front/settings/test-"+action)]
                 assert not errors, errors
                 browser.close()
         finally:

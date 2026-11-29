@@ -122,6 +122,24 @@ def on_service_loop(method):
     return invoke
 
 
+def observation_time(value, fallback):
+    from datetime import datetime, timezone
+    from math import isfinite
+
+    try:
+        seconds = float(value)
+        if isfinite(seconds):
+            return seconds / 1000 if abs(seconds) >= 1e11 else seconds
+    except (ValueError, TypeError):
+        if isinstance(value, str):
+            try:
+                moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
+            except (ValueError, OverflowError, OSError):
+                pass
+    return fallback
+
+
 class HostSessionRegistry:
     def __init__(self, directory, service, store):
         self.path = Path(directory) / "host_sessions.json"
@@ -162,6 +180,7 @@ class HostSessionRegistry:
             lrv_busy=any(
                 m.status == "received" and m.role != "assistant" for m in s.messages
             ),
+            has_messages=bool(s.messages),
             backend_status=s.runs[-1].status if s.runs else "idle",
             intent_version=s.intent_version,
             is_foreground=ref.binding_key == self.active_binding_key,
@@ -178,12 +197,21 @@ class HostSessionRegistry:
 
     def sessions(self):
         with self.lock:
-            return [
-                self.describe(r)
-                for r in sorted(
-                    self.refs.values(), key=lambda r: r.last_active_at, reverse=True
-                )
-            ]
+            return sorted((self.describe(r) for r in self.refs.values()), key=lambda row: (
+                row["is_foreground"],
+                row["lrv_busy"] or row["backend_status"] in {"running", "waiting_decision"},
+                row["has_messages"], row["host_app"] != "unknown", row["last_active_at"],
+            ), reverse=True)
+
+    def execution_target(self, sid, adapter):
+        with self.lock:
+            for ref in self.refs.values():
+                if ref.session_id == sid:
+                    directory = Path(ref.workspace_path) if ref.workspace_path else None
+                    native = ref.host_app == adapter and not ref.parent_binding_key
+                    return dict(target_workspace=directory if directory and directory.is_dir() else None,
+                                target_host_session_id=ref.host_session_id if native else None)
+        return {}
 
     def broadcast(self, kind, payload):
         # Registry mutations and service events are delivered on the owning ASGI loop.
@@ -232,6 +260,7 @@ class HostSessionRegistry:
         window_title="",
         process_name="",
         source="heartbeat",
+        observed_at: float | None = None,
         _rules=None,
     ):
         with self.lock:
@@ -327,7 +356,8 @@ class HostSessionRegistry:
                 ref.target_hwnd = target_hwnd
                 ref.target_title = title
             ref.session_title = session_title or ref.session_title
-            ref.last_active_at = time.time()
+            ref.last_active_at = (max(ref.last_active_at, observed_at)
+                                  if source == "watcher" and observed_at is not None else time.time())
             if source != "watcher":
                 self.active_binding_key = key
             self.save()
@@ -405,7 +435,8 @@ class HostSessionRegistry:
                 try:
                     if not file.resolve().is_relative_to(root):
                         continue
-                    stamp = file.stat().st_mtime_ns
+                    stat = file.stat()
+                    stamp = stat.st_mtime_ns
                     if self.stamps.get(file) == stamp:
                         continue
                     records = {}
@@ -415,11 +446,11 @@ class HostSessionRegistry:
                         if not isinstance(records, dict):
                             continue
                     self.stamps[file] = stamp
-                    if records:
+                    if app == "codex":
                         for key, row in records.items():
                             if not isinstance(row, dict):
                                 continue
-                            marker = row.get("updated_at", stamp)
+                            marker = observation_time(row.get("updated_at"), stat.st_mtime)
                             if self.watched_sessions.get((file, key)) == marker:
                                 continue
                             self.watched_sessions[file, key] = marker
@@ -427,11 +458,12 @@ class HostSessionRegistry:
                                 dict(
                                     host_app=app,
                                     workspace_path=path,
+                                    observed_at=marker,
                                     host_session_id=row.get("thread_id") or key,
                                 )
                             )
                     else:
-                        signals.append(dict(host_app=app, workspace_path=path))
+                        signals.append(dict(host_app=app, workspace_path=path, observed_at=stat.st_mtime))
                 except (ValueError, OSError, RuntimeError):
                     continue
         return signals

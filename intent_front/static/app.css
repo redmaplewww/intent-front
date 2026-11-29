@@ -127,8 +127,10 @@ body[data-mode=preview] main>iframe {display:block;width:100%;height:100dvh;bord
 #notice {pointer-events:none}
 body[data-mode=sidecar] #notice:not(:empty) {bottom:3.5rem}
 
-#host-pool {flex-wrap:nowrap;overflow-x:auto}
-#host-pool button {max-width:70%;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#host-pool {flex-wrap:nowrap;min-width:0}
+#host-pills {display:flex;gap:.25rem;min-width:0;flex:1}
+#host-more {flex:none;width:6rem;font-size:.8rem;padding:.3rem}
+#host-pool button {min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #host-pool [aria-pressed=true],#pin[aria-pressed=true] {color:var(--green);border-color:var(--green);background:#edf6ef}
 #host-pool button::before {content:"● ";color:#7f8c84}
 #host-pool [data-status=thinking]::before {color:#3476a4}

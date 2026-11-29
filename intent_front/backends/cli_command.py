@@ -18,7 +18,7 @@ class CommandAdapter(ManagedAdapter):
         exe = resolve_executable(args[0])
         if not exe:
             raise FileNotFoundError("CLI")
-        async with owned_process([exe, *args[1:]], cwd=job.directory, env=env,
+        async with owned_process([exe, *args[1:]], cwd=job.cwd, env=env,
                                  stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                                  stderr=asyncio.subprocess.STDOUT, limit=2 * 1024 * 1024) as proc:
             job.emit("progress", summary=f"{Path(exe).name} 已启动")

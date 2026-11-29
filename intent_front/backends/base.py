@@ -86,7 +86,7 @@ def _read_artifact(root, path):
     return None
 
 
-def _resolve_artifact_content(directory: Path, reply: ExecutorReply) -> str:
+def _resolve_artifact_content(directory: Path, reply: ExecutorReply, *, scan=True) -> str:
     text = reply.content.strip()
     if (reply.kind != "artifact_ready" or len(text) >= 256
             or re.match(r"^(?:<!doctype\s+html\b|<html\b)", text, re.I)):
@@ -102,6 +102,8 @@ def _resolve_artifact_content(directory: Path, reply: ExecutorReply) -> str:
             if body is not None:
                 return body
 
+    if not scan:
+        return reply.content
     candidates = []
     for folder, dirs, files in os.walk(root):
         # Prune hidden trees, symlinks and Windows junctions before descent.
@@ -159,6 +161,13 @@ class Job:
     queue: asyncio.Queue
     task: asyncio.Task | None = None
 
+    target_workspace: Path | None = None
+    target_host_session_id: str | None = None
+
+    @property
+    def cwd(self):
+        return self.target_workspace or self.directory
+
     def emit(self, kind, **fields):
         self.queue.put_nowait(BackendEvent(run_id=self.ref.run_id,
                                           intent_version=self.ref.intent_version,
@@ -166,7 +175,7 @@ class Job:
 
     def deliver(self, summary, content, *, local_files=True):
         reply = ExecutorReply(kind="artifact_ready", summary=summary, content=content, question="")
-        body = _resolve_artifact_content(self.directory, reply) if local_files else content
+        body = _resolve_artifact_content(self.cwd, reply, scan=self.target_workspace is None) if local_files else content
         artifact = self.directory / ".familiar-artifacts" / f"v{self.ref.intent_version}.json"
         atomic_json(artifact, {"intent_version": self.ref.intent_version, "content": body})
         self.emit("artifact_ready", summary=summary, artifact_ref=str(artifact), artifact_content=body)
@@ -178,7 +187,7 @@ class ManagedAdapter:
         self.root = Path(data_root) / "intent_front" / "backend"
         self.jobs = {}
 
-    async def submit(self, brief):
+    async def submit(self, brief, *, target_workspace=None, target_host_session_id=None):
         ref = RunRef(run_id=new_id(), intent_version=brief.intent_version)
         session = self.root / checked_id(brief.session_id)
         bindings = session / "_bindings"
@@ -187,9 +196,13 @@ class ManagedAdapter:
         previous = binding if binding.is_file() else parent
         workspace = checked_id(json.loads(previous.read_bytes())) if previous.is_file() else ref.run_id
         directory = session / workspace
+        # A revision may toggle project access. Keep its thread metadata isolated by context.
+        if target_workspace or target_host_session_id:
+            directory = directory / "host"
         directory.mkdir(exist_ok=True, parents=True)
         atomic_json(binding, workspace)
-        job = Job(ref, brief, directory, asyncio.Queue())
+        job = Job(ref, brief, directory, asyncio.Queue(), target_workspace=target_workspace,
+                  target_host_session_id=target_host_session_id)
         self.jobs[ref.run_id] = job
         job.task = asyncio.create_task(self._execute(job))
         return ref

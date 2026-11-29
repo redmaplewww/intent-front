@@ -89,7 +89,7 @@ def test_claude_stream_and_resume(tmp_path, monkeypatch):
         for item in [{"type":"system","subtype":"init","session_id":"persistent"},
                      {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write"}]}},
                      {"type":"result","result":"page.html"}]:
-            (job.directory/"page.html").write_text("<html>Claude</html>")
+            (job.cwd/"page.html").write_text("<html>Claude</html>")
             yield json.dumps(item)
     monkeypatch.setattr(ClaudeAdapter,"lines",fake_lines)
     async def scenario():
@@ -97,6 +97,15 @@ def test_claude_stream_and_resume(tmp_path, monkeypatch):
         assert (await deliver(adapter))[-1].artifact_content.startswith("<html")
         assert "Write" in [e.summary for e in await deliver(adapter,2)]
         assert calls[-1][-2:] == ["--resume","persistent"]
+        project = tmp_path / "project"
+        project.mkdir()
+        run = await adapter.submit(brief(3), target_workspace=project, target_host_session_id="external")
+        job = adapter.jobs[run.run_id]
+        assert job.cwd == project
+        assert [event async for event in adapter.events(run)][-1].artifact_content.startswith("<html")
+        assert calls[-1][-2:] == ["--resume","external"]
+        assert (job.directory / ".claude-session.json").is_file()
+        assert list(project.iterdir()) == [project / "page.html"]
         await adapter.close()
     asyncio.run(scenario())
 
@@ -186,4 +195,74 @@ def test_model_and_backend_http(tmp_path, monkeypatch):
         assert events[-1].artifact_content=="streamed" and any(e.summary=="phase" for e in events)
         await webhook.close()
         await agent.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_router_uses_project_and_native_codex(tmp_path, monkeypatch, expired):
+    from intent_front.server import create_app
+    from intent_front.backends import codex
+    project = tmp_path / "project"
+    project.mkdir()
+    calls = []
+
+    class Thread:
+        id = "active-thread"
+
+        async def turn(self, *args, **kwargs):
+            return object()
+
+    class Client:
+        def __init__(self, config):
+            self.cwd = Path(config.cwd)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        async def thread_resume(self, key, **options):
+            assert self.cwd == Path(options["cwd"]) == project
+            calls.append(("resume", key))
+            if expired:
+                raise LookupError("expired")
+            return Thread()
+
+        async def thread_start(self, **options):
+            calls.append(("start", Path(options["cwd"])))
+            return Thread()
+
+    async def final(handle, job):
+        (job.cwd / "page.html").write_text("<html>project</html>")
+        return ExecutorReply(kind="artifact_ready", summary="done", content="page.html", question="")
+
+    monkeypatch.setattr(codex, "read_turn", final)
+    monkeypatch.setitem(sys.modules, "openai_codex", SimpleNamespace(
+        AsyncCodex=Client, CodexConfig=SimpleNamespace, Sandbox=SimpleNamespace(workspace_write="write"),
+        ApprovalMode=SimpleNamespace(deny_all="deny")))
+
+    async def scenario():
+        app = create_app(tmp_path / "data")
+        hosts = app.state.hosts
+        sid = hosts.report_focus(host_app="codex", workspace_path=str(project), host_session_id="native")["session_id"]
+        hosts.store.update({"backend_adapter": "codex"})
+        router = app.state.service.adapter
+        payload = brief().model_copy(update={"session_id": sid})
+        run = await router.submit(payload)
+        events = [e async for e in router.events(run)]
+        assert events[-1].artifact_content == "<html>project</html>"
+        assert calls == ([("resume", "native"), ("start", project)] if expired else [("resume", "native")])
+        assert any(("原 Codex 会话不可用" if expired else "已接入原 Codex 会话") in e.summary for e in events)
+        archive = Path(events[-1].artifact_ref)
+        assert archive.is_relative_to(tmp_path / "data")
+        assert (archive.parent.parent / ".codex-thread.json").is_file()
+        assert list(project.iterdir()) == [project / "page.html"]
+        assert hosts.execution_target(sid, "claude_code")["target_host_session_id"] is None
+        hosts.store.update({"backend_reuse_host_session": False})
+        run = await router.submit(brief(2).model_copy(update={"session_id": sid}))
+        assert [e async for e in router.events(run)][-1].kind == "artifact_ready"
+        assert calls[-1][0] == "start" and calls[-1][1].is_relative_to(tmp_path / "data")
+        await app.state.service.close()
+
     asyncio.run(scenario())

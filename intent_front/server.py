@@ -21,7 +21,8 @@ def create_app(data_dir=None, token=None):
     root = Path(data_dir or env.get("INTENT_FRONT_DATA_DIR") or "./data").resolve()
     token = token or env.get("INTENT_FRONT_TOKEN")
     store = SettingsStore(root)
-    service = IntentFrontService(root, FrontModel(store), AdapterRouter(store, root))
+    router = AdapterRouter(store, root)
+    service = IntentFrontService(root, FrontModel(store), router)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -41,6 +42,7 @@ def create_app(data_dir=None, token=None):
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]", "testserver"])
     app.state.service = service
     install(app, service, store, token)
+    router.registry = app.state.hosts
 
     @app.get("/health")
     async def health():

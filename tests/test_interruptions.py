@@ -72,6 +72,16 @@ def test_credential_bridge_auto_fallback(tmp_path, monkeypatch):
         model = FrontModel(store)
         try:
             assert (await model.probe())["ok"]
+            monkeypatch.setenv("INTENT_VAULT_CLI", str(tmp_path / "missing.py"))
+            monkeypatch.setenv("INTENT_VAULT_ENTRY", "env-fallback")
+            monkeypatch.setenv("INTENT_BACKEND_REUSE_HOST_SESSION", "false")
+            loaded = SettingsStore(tmp_path)
+            assert loaded.get().llm_vault_entry == "env-fallback"
+            assert not loaded.get().backend_reuse_host_session
+            loaded.update({"llm_vault_cli":str(bridge), "llm_vault_entry":"fixture",
+                           "backend_reuse_host_session":True})
+            assert SettingsStore(tmp_path).get().backend_reuse_host_session
+            assert (await model.probe())["ok"]
         finally:
             await model.close()
     asyncio.run(scenario())
