@@ -6,9 +6,10 @@ import httpx
 from pydantic import ValidationError
 
 from . import revision
+from .doc_index import doc_outline, extract_relevant_excerpt, preselect_excerpts
 from .ledger import apply_patch, new_id
 from .models import (CaseVerifyOutput, Document, FrontEvent, LedgerPatch, LRVStepOutput,
-                     Message, PendingProposal, SessionSnapshot)
+                     Message, PendingDispatch, PendingProposal, SessionSnapshot)
 from .scope import ScopeStore, atomic_json, checked_id
 from .backends.base import compile_brief, receive_artifact
 from .llm import ModelError
@@ -72,11 +73,12 @@ def discussion_only(text):
 
 
 class IntentFrontService:
-    def __init__(self, data_root, llm, adapter):
+    def __init__(self, data_root, llm, adapter, store=None):
         self.directory = Path(data_root) / "intent_front" / "sessions"
         self.scopes = ScopeStore(data_root)
         self.llm = llm
         self.adapter = adapter
+        self.store = store
         self.sessions = {}
         self.turns = {}
         self.workers = set()
@@ -216,10 +218,13 @@ class IntentFrontService:
             messages = messages[-8:]
             if first_user is not None and first_user not in messages:
                 messages = [first_user, *messages]
+        pending_batch = [m for m in self._pending_batch(s, msg) if m.role == "user"]
+        query_text = "\n".join(m.text for m in pending_batch) or msg.text
+        matched_excerpts = preselect_excerpts(s.docs, query_text, max_total_chars=4200) if s.docs else []
         return {
             **extra,
             "trigger": msg.model_dump(),
-            "pending_user_messages": [m.model_dump() for m in self._pending_batch(s, msg) if m.role == "user"],
+            "pending_user_messages": [m.model_dump() for m in pending_batch],
             "messages": [m.model_dump() for m in messages],
             "scope": s.scope.model_dump() if s.scope else None,
             "ledger": s.ledger.model_dump(),
@@ -228,7 +233,8 @@ class IntentFrontService:
             ) if s.briefs else None,
             "runs": [r.model_dump() for r in s.runs],
             "progress": [e.data for e in s.events if e.kind == "backend.progress"][-4:],
-            "documents": [{"doc_id": d.doc_id, "title": d.title} for d in s.docs],
+            "documents": [doc_outline(d) for d in s.docs],
+            "matched_doc_excerpts": matched_excerpts,
             "observations": list(observations),
             "read_doc_ids": sorted(read_ids),
         }
@@ -303,7 +309,9 @@ class IntentFrontService:
                     missing_doc = True
                     continue
                 read_ids.add(doc.doc_id)
-                observations.append(f"[已读资料 {doc.doc_id}] {doc.text}")
+                query_text = "\n".join(m["text"] for m in context["pending_user_messages"]) or msg.text
+                excerpt = extract_relevant_excerpt(doc, query_text, max_chars=4000)
+                observations.append(f"[已读资料 {doc.doc_id} · {doc.title}]\n{excerpt}")
                 continue
             if step.next_action in {
                 "dispatch_draft",
@@ -450,10 +458,47 @@ class IntentFrontService:
                 step.done_when,
             )
         if brief is None:
+            if s.pending_dispatch is not None:
+                s.pending_dispatch = None
+                self.event(s, "dispatch.cleared")
             return
+        policy = self.store.get().dispatch_policy if self.store is not None else "auto"
+        needs_confirm = policy == "align_only" or (
+            policy == "confirm_execute" and brief.mode == "execute"
+        )
+        if needs_confirm:
+            s.pending_dispatch = PendingDispatch(
+                dispatch_id=new_id(),
+                mode=brief.mode,
+                backend_impact=step.backend_impact,
+                brief=brief,
+                summary=step.feynman_restate[:240],
+            )
+            self.event(
+                s,
+                "dispatch.pending",
+                dispatch_id=s.pending_dispatch.dispatch_id,
+                intent_version=brief.intent_version,
+                mode=brief.mode,
+                goal=brief.goal,
+            )
+            return
+        s.pending_dispatch = None
+        await self._launch_brief(s, brief, step.backend_impact, active)
+
+    async def _launch_brief(self, s, brief, backend_impact, active=None):
+        if active is None:
+            active = next(
+                (
+                    r
+                    for r in reversed(s.runs)
+                    if r.status in {"running", "waiting_decision"}
+                ),
+                None,
+            )
         if (
             active
-            and step.backend_impact == "supersede"
+            and backend_impact == "supersede"
             and active.status != "interrupted"
         ):
             if await self.adapter.interrupt(active):
@@ -469,6 +514,31 @@ class IntentFrontService:
             s, "backend.started", run_id=run.run_id, intent_version=run.intent_version
         )
         self.track(self.consume(s, run))
+        return run
+
+    async def confirm_dispatch(self, s, dispatch_id):
+        async with self.locks.setdefault(s.session_id, asyncio.Lock()):
+            pending = s.pending_dispatch
+            if not pending or pending.dispatch_id != dispatch_id:
+                raise ValueError("待确认派工已失效")
+            brief = pending.brief.model_copy(
+                update={
+                    "intent_version": s.intent_version + 1,
+                    "supersedes_version": s.intent_version or None
+                    if pending.backend_impact != "parallel"
+                    else pending.brief.supersedes_version,
+                }
+            )
+            s.pending_dispatch = None
+            return await self._launch_brief(s, brief, pending.backend_impact)
+
+    def cancel_dispatch(self, s, dispatch_id):
+        pending = s.pending_dispatch
+        if not pending or pending.dispatch_id != dispatch_id:
+            raise ValueError("待确认派工已失效")
+        s.pending_dispatch = None
+        self.event(s, "dispatch.cancelled", dispatch_id=dispatch_id)
+        return True
 
     async def consume(self, s, run):
         try:

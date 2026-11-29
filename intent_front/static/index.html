@@ -61,6 +61,7 @@
 <button type="button" value="llm">测试模型连通性</button></fieldset>
 <fieldset><legend>后端执行 Agent</legend>
 <label>适配器<select name="backend_adapter"><option>codex</option><option>claude_code</option><option>openai_compat_agent</option><option>http_webhook</option><option>cli_command</option><option>mock</option></select></label>
+<label>派工确认门禁<select name="dispatch_policy"><option value="confirm_execute">执行前需人工确认（推荐）</option><option value="align_only">仅对齐，不自动派工</option><option value="auto">自动派工</option></select></label>
 <label data-adapters="codex claude_code openai_compat_agent">Model<input name="backend_model" placeholder="留空使用默认模型"></label>
 <label data-adapters="codex claude_code"><input type="checkbox" name="backend_reuse_host_session">派工时自动接入目标项目目录与原会话</label>
 <label data-adapters="openai_compat_agent">Base URL<input name="backend_base_url"></label>

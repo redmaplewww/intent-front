@@ -98,6 +98,12 @@ def export_brief(s):
         sections = [("执行模式", b.mode), ("目标", b.goal), ("必须保留", b.must_keep),
                     ("严禁事项", b.do_not), ("暂定假设", b.assumptions),
                     ("变更说明", b.delta_from_prev), ("验收条件", b.done_when)]
+    elif getattr(s, "pending_dispatch", None):
+        b = s.pending_dispatch.brief
+        version, source = b.intent_version, "pending_brief"
+        sections = [("执行模式", b.mode), ("目标", b.goal), ("必须保留", b.must_keep),
+                    ("严禁事项", b.do_not), ("暂定假设", b.assumptions),
+                    ("变更说明", b.delta_from_prev), ("验收条件", b.done_when)]
     else:
         ledger = s.ledger
         version, source = s.intent_version, "ledger"

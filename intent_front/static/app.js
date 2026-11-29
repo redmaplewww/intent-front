@@ -222,18 +222,36 @@ async function mount({ signal, notify }) {
       ledger.append(label, list);
     }
     if (!ledger.childElementCount) ledger.append(make("p", "开始对话后，这里会实时沉淀你的目标、已确认约束、业务红线和已否决做法。"));
-    const brief = s.briefs.at(-1), body = $("#brief-body");
-    $("#dispatch-state").textContent = brief ? "已派发 v" + brief.intent_version : "尚未派工";
+    const brief = s.briefs.at(-1), pendingDispatch = s.pending_dispatch, body = $("#brief-body");
+    const displayBrief = brief || pendingDispatch?.brief;
+    $("#dispatch-state").textContent = pendingDispatch ? "待确认派工 v" + pendingDispatch.brief.intent_version : brief ? "已派发 v" + brief.intent_version : "尚未派工";
     body.replaceChildren();
-    if (brief) {
+    if (displayBrief) {
       const fields = make("dl");
       for (const [key, label] of [["goal","目标"], ["must_keep","必须保留"], ["do_not","严禁事项"], ["delta_from_prev","变更说明"], ["done_when","验收条件"]]) {
-        const value = brief[key];
+        const value = displayBrief[key];
         fields.append(make("dt", label), make("dd", (Array.isArray(value) ? value.join("\n") : value) || "无"));
       }
-      body.append(make("strong", "v" + brief.intent_version + " · " + brief.mode), fields);
+      body.append(make("strong", "v" + displayBrief.intent_version + " · " + displayBrief.mode + (pendingDispatch && !brief ? "（待确认）" : "")), fields);
     } else body.append(make("p", "尚未向后端派发简报（当前处于纯对齐阶段）"));
     proposal.replaceChildren();
+    if (pendingDispatch) {
+      const gate = make("div");
+      gate.className = "dispatch-gate";
+      gate.append(
+        make("strong", `待确认派工：v${pendingDispatch.brief.intent_version} · ${pendingDispatch.mode === "execute" ? "正式执行" : "试样草稿"}`),
+        make("p", pendingDispatch.brief.goal),
+        button("确认派工执行", async () => {
+          await request(path() + "/dispatch/confirm", "POST", { dispatch_id: pendingDispatch.dispatch_id });
+          notify("已确认并派发给后端执行");
+        }),
+        button("暂不派工，继续对齐", async () => {
+          await request(path() + "/dispatch/cancel", "POST", { dispatch_id: pendingDispatch.dispatch_id });
+          notify("已取消本次派工，继续对齐意图");
+        })
+      );
+      proposal.append(gate);
+    }
     const prop = s.scope_proposal;
     if (prop) proposal.append(
       make("p", prop.summary),

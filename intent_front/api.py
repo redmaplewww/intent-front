@@ -64,6 +64,10 @@ class MessageBody(StrictModel):
     text: str = Field(min_length=1)
 
 
+class DispatchBody(StrictModel):
+    dispatch_id: str = Field(min_length=1)
+
+
 class ProposalBody(StrictModel):
     proposal_id: str
 
@@ -277,6 +281,17 @@ def install(app, service, store, token=None):
     @router.post("/sessions/{sid}/scope-proposal/confirm")
     async def proposal(body: ProposalBody, s=Depends(session)):
         return require(service.confirm_proposal, s, body.proposal_id)
+
+    @router.post("/sessions/{sid}/dispatch/confirm", status_code=202)
+    async def confirm_dispatch(body: DispatchBody, s=Depends(session)):
+        try:
+            return await service.confirm_dispatch(s, body.dispatch_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @router.post("/sessions/{sid}/dispatch/cancel")
+    async def cancel_dispatch(body: DispatchBody, s=Depends(session)):
+        return {"cancelled": require(service.cancel_dispatch, s, body.dispatch_id)}
 
     @router.post("/sessions/{sid}/runs/{run_id}/retry", status_code=202)
     async def retry_backend(run_id: str, s=Depends(session)):

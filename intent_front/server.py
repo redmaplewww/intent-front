@@ -22,7 +22,7 @@ def create_app(data_dir=None, token=None):
     token = token or env.get("INTENT_FRONT_TOKEN")
     store = SettingsStore(root)
     router = AdapterRouter(store, root)
-    service = IntentFrontService(root, FrontModel(store), router)
+    service = IntentFrontService(root, FrontModel(store), router, store=store)
 
     @asynccontextmanager
     async def lifespan(app):

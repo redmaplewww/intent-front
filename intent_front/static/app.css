@@ -137,3 +137,13 @@ body[data-mode=sidecar] #notice:not(:empty) {bottom:3.5rem}
 #host-pool [data-status=running]::before {color:var(--green)}
 #host-pool [data-status=waiting_decision]::before {color:#926817}
 #host-pool [data-unread=true]::before {color:#a43b32}
+
+.dispatch-gate {
+  margin-bottom: .75rem;
+  padding: .75rem .9rem;
+  border: 1px solid #d97706;
+  border-radius: 10px;
+  background: #fffbeb;
+}
+.dispatch-gate strong { display: block; color: #92400e; margin-bottom: .25rem; }
+.dispatch-gate p { margin: .25rem 0 .5rem; font-size: .9rem; }

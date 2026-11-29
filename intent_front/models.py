@@ -216,6 +216,14 @@ class PendingProposal(ScopeUpdateProposal):
     proposal_id: str
 
 
+class PendingDispatch(StrictModel):
+    dispatch_id: str
+    mode: Literal["draft", "execute"]
+    backend_impact: Literal["none", "supersede", "parallel"] = "supersede"
+    brief: IntentBrief
+    summary: str = ""
+
+
 class FrontEvent(StrictModel):
     seq: int
     kind: str
@@ -235,4 +243,5 @@ class SessionSnapshot(StrictModel):
     current_artifact: BackendEvent | None = None
     historical_artifacts: list[BackendEvent] = Field(default_factory=list)
     scope_proposal: PendingProposal | None = None
+    pending_dispatch: PendingDispatch | None = None
     events: list[FrontEvent] = Field(default_factory=list)

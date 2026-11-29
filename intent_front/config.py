@@ -30,6 +30,7 @@ class AppSettings(StrictModel):
     llm_vault_cli: str = ""
     llm_vault_entry: str = ""
     backend_reuse_host_session: bool = True
+    dispatch_policy: Literal["confirm_execute", "align_only", "auto"] = "confirm_execute"
     backend_model: str = ""
     backend_base_url: str = "https://api.openai.com/v1"
     backend_api_key: SecretStr = SecretStr("")
