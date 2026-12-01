@@ -24,8 +24,11 @@ def test_parallel_task_switches_in_browser():
         port = sock.getsockname()[1]
         sock.close()
         url = f"http://127.0.0.1:{port}"
+        package_root = str(Path(__file__).resolve().parents[1])
+        pythonpath = os.environ.get("PYTHONPATH", "")
         env = dict(
             os.environ,
+            PYTHONPATH=package_root + (os.pathsep + pythonpath if pythonpath else ""),
             INTENT_LLM_PROVIDER="demo",
             INTENT_BACKEND_ADAPTER="mock",
             INTENT_PROJECT_ROOTS=str(base),
@@ -41,7 +44,7 @@ def test_parallel_task_switches_in_browser():
                 "--data-dir",
                 temp,
             ],
-            cwd=Path(__file__).resolve().parents[1],
+            cwd=temp,
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
